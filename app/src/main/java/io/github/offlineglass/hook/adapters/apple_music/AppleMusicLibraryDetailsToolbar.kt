@@ -77,6 +77,7 @@ internal class AppleMusicLibraryDetailsToolbar(
     private val filterOff = drawable("library_details_favorite_filter_off")
     private val filterOn = drawable("library_details_favorite_filter_on")
     private val filterColor = resource("system_blue", "color").takeIf { it != 0 }?.let(context::getColor)
+        ?.let(AppleMusicClassicAccent::tint)
     private val location = IntArray(2)
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private var downX = 0f
@@ -416,6 +417,9 @@ internal class AppleMusicLibraryDetailsToolbar(
                 override fun hostPageAllowsNavigation(host: GlassHostLayout, root: View?) = binding != null
                 override fun requiresSampledBackdrop() = present
                 override fun resolveBackdropScene(host: View): View? = binding?.scene
+                override fun emptyGlasmioSceneColor(dark: Boolean): Int =
+                    appleMusicBackdropBase(binding?.scene ?: parent,
+                        if (dark) android.graphics.Color.BLACK else android.graphics.Color.WHITE)
                 override fun pauseBackdropWork(host: View) = !present
                 override fun resolveAutoDarkMode(host: View) = bottom.isDarkGlass()
                 override fun allowsHostTouch() = false

@@ -2,6 +2,7 @@ package io.github.offlineglass.hook.adapters.xhs
 
 import io.github.offlineglass.rendering.setFloatUniformExact
 
+import io.github.offlineglass.hook.glasmio.GlasmioButton
 import android.graphics.*
 import android.graphics.drawable.Drawable
 import android.os.SystemClock
@@ -14,7 +15,7 @@ import android.content.res.ColorStateList
 import io.github.offlineglass.config.GlassConfig
 import io.github.offlineglass.hook.GlassHostLayout
 import io.github.offlineglass.hook.HookConfigReader
-import io.github.offlineglass.hook.setBottomBarSquircle
+import io.github.offlineglass.hook.adapters.setGlasmioContour
 import io.github.offlineglass.rendering.NativeBackdropBlur
 import io.github.offlineglass.rendering.PostureGlass
 
@@ -22,11 +23,10 @@ import io.github.offlineglass.rendering.PostureGlass
 internal class XhsVideoButtons {
     private val skins = LinkedHashMap<View, Material>()
     private var scanAt = 0L
-    private val backdrop = XhsVideoBackdrop {
-        // Invalidate only the controls whose backdrop actually changed. Native
-        // TextureView already schedules playback frames; do not pump DecorView.
-        skins.values.forEach { it.refreshPixels() }
-    }
+    private var boundPlayer: View? = null
+    private var boundBars = emptyList<View>()
+    private var boundRows = emptyList<XhsVideoActionRow>()
+    private val backdrop = XhsVideoBackdrop()
     private val foregrounds = LinkedHashMap<View, WhiteForeground>()
     private val dividers = LinkedHashMap<View, Float>()
     private var overlayRoot: View? = null
@@ -36,6 +36,7 @@ internal class XhsVideoButtons {
     private val shadowOverlay = object : Drawable() {
         private val rootPosition = IntArray(2)
         override fun draw(canvas: Canvas) {
+            if (latestConfig.glassmioEnabled && latestConfig.liquidGlassEnabled && !latestConfig.solidBarEnabled) return
             val root = overlayRoot ?: return
             root.getLocationInWindow(rootPosition)
             val saved = canvas.save()
@@ -48,21 +49,29 @@ internal class XhsVideoButtons {
         override fun setColorFilter(colorFilter: ColorFilter?) = Unit
         @Deprecated("Deprecated in Java") override fun getOpacity() = PixelFormat.TRANSLUCENT
     }
-    fun updateComment(root: View, button: View, source: View) {
+    fun isEnabled(root: View): Boolean {
         refreshConfig(root, SystemClock.uptimeMillis())
-        if (!latestConfig.enabled) { restore(); return }
+        return latestConfig.enabled
+    }
+
+    fun updateComment(root: View, button: View, source: View, underlay: Int?) {
+        val config = latestConfig
         if (overlayRoot !== root) {
             overlayRoot?.overlay?.remove(shadowOverlay)
             overlayRoot = root; root.overlay.add(shadowOverlay)
         }
         shadowOverlay.setBounds(0, 0, root.width, root.height)
-        val material = skins.getOrPut(button) { Material(button, button.background) }
-        if (latestConfig.solidBarEnabled) backdrop.release() else backdrop.bind(listOf(source))
-        material.bind(backdrop.updateGeometry(root), latestConfig, true, source.isDirty)
+        val material = skins.getOrPut(button) { Material(button, button.background, highlightScale = .60f) }
+        val dark = XhsTopTheme.dark(root.context, config.themeMode)
+        val fill = config.surfaceTintColor(dark)
+        val sourceColor = underlay ?: (fill or Color.BLACK)
+        if (config.solidBarEnabled) backdrop.release() else backdrop.bind(listOf(source))
+        material.bind(backdrop.prepare(root), config, true, backdrop.consumeContentUpdate(), fill, dark, sourceColor)
         if (button.background !== material) button.background = material
-        shadowOverlay.invalidateSelf()
+        updateShadow(config)
     }
-    fun update(root: View, bars: List<View>, player: View?, visiblePlayers: List<View>) {
+    fun update(root: View, bars: List<View>, player: View?, visiblePlayers: List<View>,
+               rows: List<XhsVideoActionRow>) {
         val now = SystemClock.uptimeMillis()
         refreshConfig(root, now)
         val config = latestConfig
@@ -73,17 +82,26 @@ internal class XhsVideoButtons {
             root.overlay.add(shadowOverlay)
         }
         shadowOverlay.setBounds(0, 0, root.width, root.height)
-        if (scanAt == 0L || now - scanAt >= 500L) {
+        if (boundPlayer !== player || boundBars != bars || boundRows != rows || scanAt == 0L || now - scanAt >= 500L) {
+            boundPlayer = player
+            if (boundBars != bars) boundBars = bars.toList()
+            if (boundRows != rows) boundRows = rows.toList()
             scanAt = now
             val wanted = ArrayList<View>()
             val wantedForegrounds = LinkedHashSet<View>()
             val wantedDividers = LinkedHashSet<View>()
+            fun whiten(view: View) {
+                if (view is TextView || view is ImageView) wantedForegrounds.add(view)
+                if (view is ViewGroup && !XhsTopBinding.isRecycler(view))
+                    for (i in 0 until view.childCount) whiten(view.getChildAt(i))
+            }
+            for (row in rows) {
+                wanted.add(row.left)
+                wanted.add(row.right)
+                // Preserve native active colors and the full bounds of like animations.
+                whiten(row.comment)
+            }
             for (bar in bars) {
-                fun whiten(view: View) {
-                    if (view is TextView || view is ImageView) wantedForegrounds.add(view)
-                    if (view is ViewGroup && !XhsTopBinding.isRecycler(view))
-                        for (i in 0 until view.childCount) whiten(view.getChildAt(i))
-                }
                 val comment = XhsTopBinding.find(bar) {
                     it.javaClass.name == "com.xingin.videofeed.container.bottombar.commentbar.InnerStreamBottomCommentBarView"
                 } as? ViewGroup
@@ -113,7 +131,8 @@ internal class XhsVideoButtons {
             } }
             val progress = seek?.parent?.parent as? ViewGroup
             progress?.children()?.singleOrNull { child ->
-                child.javaClass == View::class.java && !child.isClickable && child.id == View.NO_ID &&
+                child.javaClass == View::class.java && (!child.isClickable || rows.any { it.player === player }) &&
+                    child.id == View.NO_ID &&
                     child.width >= progress.width * .95f && child.height in
                     1..(3f * root.resources.displayMetrics.density).toInt()
             }?.let(wantedDividers::add)
@@ -124,17 +143,21 @@ internal class XhsVideoButtons {
             for (view in wantedForegrounds) foregrounds.getOrPut(view) { WhiteForeground(view) }
             for (view in wantedDividers) dividers.putIfAbsent(view, view.alpha)
             skins.keys.toList().filter { it !in wanted }.forEach { view -> skins.remove(view)?.release() }
-            for (view in wanted) skins.getOrPut(view) { Material(view, view.background) }
+            for (view in wanted) skins.getOrPut(view) { Material(view, view.background, clearSurface = true) }
         }
         if (config.solidBarEnabled || skins.isEmpty()) backdrop.release() else backdrop.bind(visiblePlayers)
-        val sourceState = backdrop.updateGeometry(root)
-        val sourceDirty = !backdrop.observesFrames && backdrop.nativeContentDirty
+        val sourceState = backdrop.prepare(root)
+        val sourceDirty = backdrop.consumeContentUpdate()
         for ((view, material) in skins) {
             material.bind(sourceState, config, visiblePlayers.isNotEmpty(), sourceDirty)
             if (view.background !== material) view.background = material
         }
         foregrounds.forEach { (view, ink) -> if (view.isShown) ink.apply() }
         dividers.keys.forEach { if (it.alpha != 0f) it.alpha = 0f }
+        updateShadow(config)
+    }
+
+    private fun updateShadow(config: GlassConfig) {
         var state = 0L
         for (view in skins.keys) {
             view.getLocationInWindow(shadowPosition)
@@ -153,6 +176,9 @@ internal class XhsVideoButtons {
     fun restore() {
         skins.values.forEach { it.release() }
         skins.clear(); scanAt = 0L
+        boundPlayer = null
+        boundBars = emptyList()
+        boundRows = emptyList()
         foregrounds.values.forEach { it.restore() }; foregrounds.clear()
         dividers.forEach { (view, alpha) -> view.alpha = alpha }; dividers.clear()
         overlayRoot?.overlay?.remove(shadowOverlay); overlayRoot = null
@@ -226,35 +252,111 @@ internal class XhsVideoButtons {
             }
         }
     }
-    private inner class Material(private val owner: View, private val original: Drawable?) : Drawable() {
+    private inner class Material(
+        private val owner: View,
+        private val original: Drawable?,
+        private val highlightScale: Float = .84f,
+        private val clearSurface: Boolean = false,
+    ) : Drawable() {
+        private var buttons: XhsNoteButtons? = null
+        private var mount: ViewGroup? = null
+        // Glasmio draws the exterior hairline and ambient shadow outside the
+        // shape. Keep this extra output space out of native layout measurement.
+        private val gutter = kotlin.math.ceil(8f * owner.resources.displayMetrics.density).toInt()
+        private var sceneX = 0
+        private var sceneY = 0
+        private fun releaseButtons() {
+            buttons?.release()
+            buttons = null
+            mount = null
+        }
+
+        private fun bindButtons(refresh: Boolean) {
+            val parent = (owner as? ViewGroup) ?: owner.parent as? ViewGroup
+            if (mount !== parent) releaseButtons()
+            if (parent == null || !owner.isAttachedToWindow || !config.glassmioEnabled ||
+                !config.liquidGlassEnabled || config.solidBarEnabled) {
+                releaseButtons()
+                return
+            }
+            val layer = buttons ?: XhsNoteButtons(parent, owner, gutter) { canvas ->
+                canvas.drawColor(inputColor)
+                if (hasSource && backdrop.scene.hasDisplayList()) {
+                    canvas.translate(sceneX.toFloat(), sceneY.toFloat())
+                    canvas.drawRenderNode(backdrop.scene)
+                }
+            }.also {
+                buttons = it
+                mount = parent
+                PostureGlass.track(owner, false)
+                node.discardDisplayList()
+                recordingInputs.clear()
+            }
+            layer.visibility = if (owner.isShown) View.VISIBLE else View.INVISIBLE
+            if (!owner.isShown) return
+            owner.getLocationInWindow(ownerPosition)
+            owner.rootView.getLocationInWindow(sourcePosition)
+            val x = sourcePosition[0] - ownerPosition[0] + gutter
+            val y = sourcePosition[1] - ownerPosition[1] + gutter
+            val moved = x != sceneX || y != sceneY
+            sceneX = x
+            sceneY = y
+            val inset = gutter.toFloat()
+            layer.sync(listOf(GlasmioButton(RectF(inset, inset, owner.width + inset, owner.height + inset), 1f,
+                surfaceColor = if (clearSurface) androidx.compose.ui.graphics.Color.Transparent else null,
+                continuous = true)),
+                refresh || moved)
+        }
         private var hasSource = false
         private var sourceState = Long.MIN_VALUE
         private var config = GlassConfig()
-        fun refreshPixels() { if (owner.isShown && !config.solidBarEnabled) invalidateSelf() }
-        fun bind(state: Long, value: GlassConfig, hasPixels: Boolean, sourceDirty: Boolean) {
-            val changed = state != sourceState || config != value || hasSource != hasPixels
+        private var tint = Color.argb(32, 28, 28, 32)
+        private var dark = true
+        private var inputColor = Color.BLACK
+        private var solidColor = Color.rgb(30, 30, 34)
+        fun bind(state: Long, value: GlassConfig, hasPixels: Boolean, sourceDirty: Boolean,
+                 fill: Int? = null, darkTheme: Boolean = true, underlay: Int = Color.BLACK) {
+            val newTint = if (clearSurface) Color.TRANSPARENT else fill ?: Color.argb(32, 28, 28, 32)
+            val changed = state != sourceState || config != value || hasSource != hasPixels ||
+                tint != newTint || dark != darkTheme
+            val baseChanged = inputColor != underlay
+            if (baseChanged) recordingInputs.clear()
+            inputColor = underlay
+            tint = newTint
+            dark = darkTheme
+            solidColor = fill?.or(Color.BLACK) ?: Color.rgb(30, 30, 34)
             hasSource = hasPixels
             sourceState = state
-            config = value
-            // If a target update removes/replaces the native listener, retain
-            // ordinary native-traversal refresh without adding a polling loop.
-            if (changed || sourceDirty) invalidateSelf()
+            if (config != value) config = value
+            bindButtons(changed || sourceDirty || baseChanged)
+            if (buttons != null) {
+                if (changed) invalidateSelf()
+                return
+            }
+            if (sourceDirty && owner.isShown && !config.solidBarEnabled) {
+                // HWUI can cache the filtered layer separately from the child
+                // TextureView. Damage the small sampling node on each new frame.
+                recordingInputs.clear()
+                invalidateSelf()
+            } else if (changed) invalidateSelf()
         }
         private val node = RenderNode("XHS-video-button")
-        private val lens = PostureGlass.shader(GlassHostLayout.ROUNDED_RECT_REFRACTION_SHADER)
+        private val lens by lazy(LazyThreadSafetyMode.NONE) { PostureGlass.shader(GlassHostLayout.ROUNDED_RECT_REFRACTION_SHADER) }
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val shadow = Paint(Paint.ANTI_ALIAS_FLAG)
         private val shadowNode = RenderNode("XHS-video-button-independent-shadow")
-        private var shadowKey = ""
         private val path = Path()
+        private val shadowClip = Path()
         private val glassEdge = io.github.offlineglass.rendering.NativeGlassEdge()
         private val rect = RectF()
         private val sourcePosition = IntArray(2)
         private val ownerPosition = IntArray(2)
-        private var effectKey = ""
-        private var rim: Shader? = null
+        private val effectInputs = io.github.offlineglass.rendering.ExactRenderInputs(9)
+        private var blurEffect: RenderEffect? = null
+        private val recordingInputs = io.github.offlineglass.rendering.ExactRenderInputs(4)
         override fun draw(canvas: Canvas) {
-            if (!canvas.isHardwareAccelerated || !hasSource) return
+            if (buttons != null) return
+            if (!canvas.isHardwareAccelerated || (!hasSource && !config.solidBarEnabled)) return
             val width = bounds.width().toFloat()
             val height = bounds.height().toFloat()
             if (width <= 0 || height <= 0) return
@@ -264,10 +366,17 @@ internal class XhsVideoButtons {
             val w = bounds.width() + pad * 2
             val h = bounds.height() + pad * 2
             val radius = minOf(width, height) / 2f
-            rect.set(0f, 0f, width, height)
-            // Canonical inward continuous corners, independent of old per-app
-            // round-rect settings. No layout or hit-region changes.
-            path.setBottomBarSquircle(rect, radius, -1f)
+            if (rect.width() != width || rect.height() != height || path.isEmpty) {
+                rect.set(0f, 0f, width, height)
+                path.setGlasmioContour(rect, radius)
+            }
+            if (config.solidBarEnabled) {
+                if (node.hasDisplayList()) node.discardDisplayList()
+                PostureGlass.track(owner, false)
+                io.github.offlineglass.rendering.FlatGlassSurface.draw(canvas, path, paint,
+                    solidColor, dark, dp, config.outlineEnabled)
+                return
+            }
             val dynamic = config.postureEffectsEnabled && config.liquidGlassEnabled && !config.solidBarEnabled
             PostureGlass.sync(lens, owner, dynamic, config.liquidViscosity,
                 config.flowHorizontalStrength, config.flowVerticalStrength)
@@ -276,12 +385,18 @@ internal class XhsVideoButtons {
             root.getLocationInWindow(sourcePosition)
             val sx = sourcePosition[0] - ownerPosition[0] + pad
             val sy = sourcePosition[1] - ownerPosition[1] + pad
-            val key = "$w:$h:$blur:${config.liquidGlassEnabled}:${config.solidBarEnabled}:$sx:$sy:${root.width}:${root.height}:${config.refractionStrength}"
+            effectInputs.set(0, width)
+            effectInputs.set(1, height)
+            effectInputs.set(2, pad.toFloat())
+            effectInputs.set(3, sx.toFloat())
+            effectInputs.set(4, sy.toFloat())
+            effectInputs.set(5, root.width.toFloat())
+            effectInputs.set(6, root.height.toFloat())
+            effectInputs.set(7, dp)
+            effectInputs.set(8, blur)
+            val geometryChanged = !effectInputs.matches(config)
             val poseChanged = PostureGlass.effectChanged(lens)
-            if (key != effectKey || poseChanged) {
-                effectKey = key
-                rim = LinearGradient(0f, 0f, width, height,
-                    intArrayOf(0x90FFFFFF.toInt(), 0x12FFFFFF, 0x48FFFFFF), null, Shader.TileMode.CLAMP)
+            if (geometryChanged) {
                 lens.setFloatUniform("size", width, height)
                 lens.setFloatUniform("offset", -pad.toFloat(), -pad.toFloat())
                 lens.setFloatUniform("cornerRadii", radius, radius, radius, radius)
@@ -297,50 +412,48 @@ internal class XhsVideoButtons {
                 lens.setFloatUniformExact("monotoneFlowPilot", 0f)
                 lens.setFloatUniformExact("flowMotionEnabled", 1f)
                 lens.setFloatUniform("continuousShape", 0f)
-                val background = NativeBackdropBlur.effect(blur)
+                blurEffect = NativeBackdropBlur.effect(blur)
+                effectInputs.commit(config)
+            }
+            if (geometryChanged || poseChanged) {
+                val background = checkNotNull(blurEffect)
                 node.setRenderEffect(if (config.liquidGlassEnabled && !config.solidBarEnabled)
                     RenderEffect.createChainEffect(RenderEffect.createRuntimeShaderEffect(lens, "content"), background)
                     else background)
             }
-            if (!config.solidBarEnabled) {
+            val scene = backdrop.scene
+            recordingInputs.set(0, w.toFloat())
+            recordingInputs.set(1, h.toFloat())
+            recordingInputs.set(2, sx.toFloat())
+            recordingInputs.set(3, sy.toFloat())
+            if (!recordingInputs.matches(scene) || !node.hasDisplayList()) {
                 node.setPosition(0, 0, w, h)
                 val recording = node.beginRecording(w, h)
                 try {
-                    recording.drawColor(Color.BLACK)
-                    // Composite every visible player in screen coordinates.
-                    // During a swipe both outgoing/incoming layers belong to
-                    // the backdrop. Never capture the page/control ancestor.
+                    recording.drawColor(inputColor)
                     recording.translate(sx.toFloat(), sy.toFloat())
-                    backdrop.draw(recording, root)
+                    recording.drawRenderNode(scene)
                 } finally { node.endRecording() }
-                val save = canvas.save()
-                canvas.clipPath(path)
-                canvas.translate(-pad.toFloat(), -pad.toFloat())
-                canvas.drawRenderNode(node)
-                canvas.restoreToCount(save)
+                recordingInputs.commit(scene)
             }
+            val save = canvas.save()
+            canvas.clipPath(path)
+            canvas.translate(-pad.toFloat(), -pad.toFloat())
+            canvas.drawRenderNode(node)
+            canvas.restoreToCount(save)
             paint.style = Paint.Style.FILL
             paint.shader = null
-            paint.color = if (config.solidBarEnabled) Color.rgb(30, 30, 34) else Color.argb(32, 28, 28, 32)
+            paint.color = tint
             canvas.drawPath(path, paint)
-            if (config.outlineEnabled && config.liquidGlassEnabled && !config.solidBarEnabled) {
-                glassEdge.draw(canvas, path, dp, true, .84f * config.darkBarHighlightStrength)
-            } else if (config.outlineEnabled) {
-                paint.style = Paint.Style.STROKE
-                paint.strokeWidth = .8f * dp
-                paint.shader = rim
-                paint.blendMode = BlendMode.SCREEN
-                canvas.drawPath(path, paint)
-                paint.shader = null; paint.blendMode = BlendMode.SRC_OVER
-            }
+            if (config.outlineEnabled) glassEdge.draw(canvas, path, dp, dark, highlightScale * config.darkBarHighlightStrength)
         }
         fun excludeInterior(canvas: Canvas, rootPosition: IntArray) {
             if (!owner.isShown || path.isEmpty) return
             owner.getLocationInWindow(ownerPosition)
-            val shape = Path(path)
-            shape.offset((ownerPosition[0] - rootPosition[0]).toFloat(),
+            shadowClip.set(path)
+            shadowClip.offset((ownerPosition[0] - rootPosition[0]).toFloat(),
                 (ownerPosition[1] - rootPosition[1]).toFloat())
-            canvas.clipOutPath(shape)
+            canvas.clipOutPath(shadowClip)
         }
         fun drawShadow(canvas: Canvas, rootPosition: IntArray) {
             if (!owner.isShown || path.isEmpty || !canvas.isHardwareAccelerated) return
@@ -348,9 +461,7 @@ internal class XhsVideoButtons {
             val pad = kotlin.math.ceil(48f * dp).toInt()
             val w = owner.width + pad * 2
             val h = owner.height + pad * 2
-            val key = "$w:$h"
-            if (shadowKey != key || !shadowNode.hasDisplayList()) {
-                shadowKey = key
+            if (shadowNode.width != w || shadowNode.height != h || !shadowNode.hasDisplayList()) {
                 shadowNode.setPosition(0, 0, w, h)
                 shadowNode.setRenderEffect(RenderEffect.createBlurEffect(8f * dp, 8f * dp, Shader.TileMode.DECAL))
                 val recording = shadowNode.beginRecording(w, h)
@@ -373,6 +484,7 @@ internal class XhsVideoButtons {
             canvas.restoreToCount(save)
         }
         fun release() {
+            releaseButtons()
             PostureGlass.track(owner, false)
             if (owner.background === this) owner.background = original
             node.discardDisplayList()
@@ -420,7 +532,10 @@ internal class XhsVideoButtons {
             readAt = now
             val context = root.context.applicationContext
             worker.execute {
-                try { latestConfig = HookConfigReader.read(context, "com.xingin.xhs").normalized() }
+                try {
+                    val updated = HookConfigReader.read(context, "com.xingin.xhs").normalized()
+                    if (latestConfig != updated) latestConfig = updated
+                }
                 finally { reading.set(false) }
             }
         }

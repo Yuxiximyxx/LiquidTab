@@ -23,6 +23,7 @@ import kotlin.math.abs
 /** Fitness must wait for the real main_tl_bottom rather than a device-list row. */
 internal object MiHealthAdapter : TargetAdapter {
     override val key = "mi_health"
+    override val glasmioTabLabels get() = targetSpec.entryLabels
     override val ownsNavigationFinding = true
     override val ownsNavigationTap = true
     override val ownsNavigationDrawing = true
@@ -55,12 +56,12 @@ internal object MiHealthAdapter : TargetAdapter {
         // main_view_tab uses a centered vertical chain. View scaling does not
         // change that chain's layout bounds, so move the label by half the
         // icon's added visual height: the gap and group center stay fixed.
-        val addedHalfHeight = if (resourceName(view) == "main_tv_tab_name") {
+        val addedHalfHeight = if (resourceName(view) in setOf("main_tv_tab_name", "navigation_title")) {
             val group = view.parent as? ViewGroup
             val icon = group?.let { parent ->
                 (0 until parent.childCount)
                     .map { parent.getChildAt(it) }
-                    .firstOrNull { it is ImageView && resourceName(it) == "icon" } as? ImageView
+                    .firstOrNull { it is ImageView && resourceName(it) in setOf("icon", "navigation_icon") } as? ImageView
             }
             val iconHeight = icon?.height?.coerceAtLeast(icon.measuredHeight) ?: 0
             iconHeight * ICON_SCALE * config.iconScale * (ICON_ENLARGE - 1f) * 0.5f
@@ -71,7 +72,7 @@ internal object MiHealthAdapter : TargetAdapter {
 
     override fun configureSourceIcon(view: ImageView, config: GlassConfig, density: Float): Boolean {
         val scale = ICON_SCALE * config.iconScale *
-            if (resourceName(view) == "icon") ICON_ENLARGE else 1f
+            if (resourceName(view) in setOf("icon", "navigation_icon")) ICON_ENLARGE else 1f
         view.scaleX = scale
         view.scaleY = scale
         view.translationY = (-SPACING_COMPENSATION_DP + GROUP_OFFSET_DP) * density
@@ -83,7 +84,7 @@ internal object MiHealthAdapter : TargetAdapter {
 
     override fun prepareNavigationSource(navigation: ViewGroup, density: Float) {
         val navigationName = runCatching { navigation.resources.getResourceEntryName(navigation.id) }.getOrNull()
-        if (navigationName != "main_tl_bottom") return
+        if (navigationName != "main_tl_bottom" || MiHealthIosNavigation.isMiuix(navigation)) return
         val parent = navigation.parent as? ViewGroup ?: return
         parent.clipChildren = false; parent.clipToPadding = false
         val stack = ArrayDeque<View>(); stack += navigation
@@ -143,13 +144,13 @@ internal object MiHealthAdapter : TargetAdapter {
 
     override fun installHooks(lpparam: XC_LoadPackage.LoadPackageParam, spec: TargetSpec) {
         installReactSafeAreaHook(lpparam, spec.packageName)
+        MiHealthHealthBundle.install(lpparam.classLoader, spec.packageName)
         MiHealthBannerHooks.install(lpparam.classLoader, spec.packageName)
     }
 
     override fun findNavigation(root: View, spec: TargetSpec): NavigationCandidate? {
         val navigation = AdapterNavigationSearch.findFirst(root) { view ->
-            view.javaClass.name == "com.google.android.material.tabs.TabLayout" &&
-                AdapterNavigationSearch.resourceEntryName(view) == "main_tl_bottom" &&
+            MiHealthIosNavigation.isSource(view) &&
                 view.isAttachedToWindow && view.visibility == View.VISIBLE &&
                 view.width > 0 && view.height > 0
         }
@@ -236,9 +237,9 @@ internal object MiHealthAdapter : TargetAdapter {
         }
     }
 
-    private const val CONTENT_SCALE = 1.10f
-    private const val ICON_SCALE = 1.416f
-    private const val ICON_ENLARGE = 1.12f
+    const val CONTENT_SCALE = 1.10f
+    const val ICON_SCALE = 1.416f
+    const val ICON_ENLARGE = 1.12f
     private const val SPACING_COMPENSATION_DP = 1.25f
     private const val GROUP_OFFSET_DP = 2f
 }

@@ -12,10 +12,14 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
+import io.github.offlineglass.hook.GlassHostLayout
 import java.lang.ref.WeakReference
 
 /** Shared Bilibili search feedback; the native search action keeps touch ownership. */
-internal class BilibiliSearchFeedback(private val wholeView: Boolean = false) {
+internal class BilibiliSearchFeedback(
+    private val wholeView: Boolean = false,
+    private val onProgress: ((Float) -> Unit)? = null,
+) {
     var progress = 0f; private set
     private var held = false
     private var host = WeakReference<View>(null)
@@ -28,17 +32,22 @@ internal class BilibiliSearchFeedback(private val wholeView: Boolean = false) {
     private var lightX = .5f
     private var lightY = .5f
 
-    fun touch(view: View, event: MotionEvent, enabled: Boolean = true) {
+    fun touch(view: View, event: MotionEvent, enabled: Boolean = true, localBounds: RectF? = null) {
         if (!enabled) { reset(); return }
-        bounds.set(if (wholeView) 0f else (view.width - view.height).toFloat(), 0f,
-            view.width.toFloat(), view.height.toFloat())
+        if (localBounds != null) bounds.set(localBounds) else {
+            val glass = (view as? GlassHostLayout)?.takeIf { !wholeView && it.usesFeedCollapseGeometry }
+            if (glass?.adapterDetachedActionBounds(bounds) != true) {
+                bounds.set(if (wholeView) 0f else (view.width - view.height).toFloat(), 0f,
+                    view.width.toFloat(), view.height.toFloat())
+            }
+        }
         val inside = bounds.contains(event.x, event.y)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 if (!inside) return
                 host = WeakReference(view)
                 lightX = ((event.x - bounds.left) / bounds.width()).coerceIn(0f, 1f)
-                lightY = (event.y / bounds.height()).coerceIn(0f, 1f)
+                lightY = ((event.y - bounds.top) / bounds.height()).coerceIn(0f, 1f)
                 held = true
                 animate(true)
             }
@@ -54,6 +63,7 @@ internal class BilibiliSearchFeedback(private val wholeView: Boolean = false) {
             interpolator = if (pressed) DecelerateInterpolator() else OvershootInterpolator(1.1f)
             addUpdateListener {
                 progress = it.animatedValue as Float
+                onProgress?.invoke(progress)
                 host.get()?.let { view ->
                     if (wholeView) {
                         view.scaleX = 1f + .035f * progress
@@ -70,11 +80,12 @@ internal class BilibiliSearchFeedback(private val wholeView: Boolean = false) {
         if (progress <= 0f || bounds.isEmpty) return
         edge.computeBounds(drawnBounds, true)
         // The compound host calls this for both panels. Only illuminate the search panel.
-        if (kotlin.math.abs(drawnBounds.left - bounds.left) > 1f ||
+        if (wholeView) bounds.set(drawnBounds)
+        else if (kotlin.math.abs(drawnBounds.left - bounds.left) > 1f ||
             kotlin.math.abs(drawnBounds.right - bounds.right) > 1f) return
         val radius = maxOf(bounds.width() * .65f, bounds.height())
         lightMatrix.setScale(radius, radius)
-        lightMatrix.postTranslate(bounds.left + lightX * bounds.width(), lightY * bounds.height())
+        lightMatrix.postTranslate(bounds.left + lightX * bounds.width(), bounds.top + lightY * bounds.height())
         light.setLocalMatrix(lightMatrix)
         paint.alpha = (progress.coerceIn(0f, 1f) * 255f).toInt()
         val saved = canvas.save()
@@ -89,6 +100,7 @@ internal class BilibiliSearchFeedback(private val wholeView: Boolean = false) {
         animator = null
         held = false
         progress = 0f
+        onProgress?.invoke(0f)
         host.get()?.let {
             if (wholeView) { it.scaleX = 1f; it.scaleY = 1f }
             it.invalidate()

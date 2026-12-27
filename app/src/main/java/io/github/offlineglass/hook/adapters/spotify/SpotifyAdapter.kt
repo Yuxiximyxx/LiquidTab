@@ -36,6 +36,8 @@ internal object SpotifyAdapter : TargetAdapter {
         }
     }
     override val key = "spotify"
+    override val usesShortVideoTint = true
+    override val glasmioTabLabels get() = targetSpec.entryLabels
     override val supportsNativeEnglishLocale = true
     override val flowingLiquidEnabled = true
     override val liquidMotionEnabled = true
@@ -79,6 +81,7 @@ internal object SpotifyAdapter : TargetAdapter {
     override val navigationSnapshotStableFrames = 2
     override val nativeSelectionReliable = true
     override val hasPerFrameScene = true
+    override val updatesSceneDuringTapTransition = true
     override val sceneVisibilityAnimation = true
     override val suppressPlatformElevation = true
     override val ownsNavigationDrawing = true
@@ -141,6 +144,7 @@ internal object SpotifyAdapter : TargetAdapter {
     override fun installHooks(lpparam: io.github.offlineglass.hook.compat.callbacks.XC_LoadPackage.LoadPackageParam, spec: TargetSpec) {
         SpotifyIndicatorHooks.install(lpparam.classLoader)
         SpotifyPlaybackHooks.install(lpparam.classLoader)
+        SpotifyMediaIslandHooks.install(lpparam.classLoader)
     }
 
     override fun findNavigation(root: View, spec: TargetSpec): NavigationCandidate? {

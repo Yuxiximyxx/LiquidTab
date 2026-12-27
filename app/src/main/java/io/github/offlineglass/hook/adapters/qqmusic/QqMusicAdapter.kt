@@ -19,6 +19,7 @@ import io.github.offlineglass.targets.TargetSpec
 /** QQMusic owns navigation discovery, artwork, player layout and native chrome. */
 internal object QqMusicAdapter : TargetAdapter {
     override val key = "qqmusic"
+    override val glasmioTabLabels get() = targetSpec.entryLabels
     override fun surfaceOpacityScale(config: GlassConfig) = config.spotifyBarOpacity
     override val ownsNavigationFinding = true
     override val ownsNavigationDrawing = true
@@ -36,6 +37,7 @@ internal object QqMusicAdapter : TargetAdapter {
     override val skipBackdropStableDelay = true
     override val usesContentDarkMode = true
     override val liveBackdropFramePump = true
+    override val retainsExistingBackdropRenderNode = true
     override val requestedFrameRateMax = 120f
     override val sceneVisibilityAnimation = true
     override val refreshOpticsOnBarShow = true

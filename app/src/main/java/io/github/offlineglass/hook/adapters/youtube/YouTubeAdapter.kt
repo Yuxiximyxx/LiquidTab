@@ -13,10 +13,14 @@ import io.github.offlineglass.hook.adapters.TargetAdapter
 /** YouTube-specific navigation diagnostics, outside the generic finder. */
 internal object YouTubeAdapter : TargetAdapter {
     override val key = "youtube"
+    override val glasmioLabelInlineActions = true
+    override val glasmioTabLabels = listOf("首页", "Shorts", "创建", "订阅", "我")
     override val deferCompanionRemovalOnDetach = true
     override val ownsNavigationFinding = true
     override val recheckNavigationBindingOnLayout = true
     override val ownsNavigationTap = true
+    override val feedCollapseUsesStructuralScrollTarget = true
+    override fun pageFeedCollapseEnabled(config: GlassConfig) = config.feedScrollCollapse
     private var pivotDiagnosticWritten = false
 
     override fun findNavigation(root: android.view.View, spec: io.github.offlineglass.targets.TargetSpec): NavigationCandidate? {

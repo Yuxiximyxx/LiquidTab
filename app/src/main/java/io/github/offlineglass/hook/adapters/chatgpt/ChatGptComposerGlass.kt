@@ -8,6 +8,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import io.github.offlineglass.hook.compat.XposedBridge
 import io.github.offlineglass.hook.compat.XposedHelpers
 import java.util.WeakHashMap
+import java.lang.ref.WeakReference
 
 /** ChatGPT-specific binding. Native Compose owns geometry and foreground drawing. */
 internal enum class ChatGptSurface { COMPOSER, SEARCH, SIDEBAR, ACTIONS, POPUP }
@@ -16,8 +17,19 @@ internal object ChatGptComposerGlass {
     private const val PACKAGE = "com.openai.chatgpt"
     private val attached = WeakHashMap<Activity, MutableMap<View, Controller>>()
     private val pending = WeakHashMap<Activity, Boolean>()
+    private val missingHeaders = WeakHashMap<View, WeakReference<Controller>>()
     private var settingsEnabled: Boolean? = null
     private var lastDiag = 0L
+
+    fun installSemanticsChanges() {
+        XposedBridge.hookMethod(ChatGptBindings.method("owner.semanticsChanged"),
+            object : io.github.offlineglass.hook.compat.XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    val owner = param.thisObject as? View ?: return
+                    missingHeaders[owner]?.get()?.onSemanticsChanged()
+                }
+            })
+    }
 
     fun install(loader: ClassLoader) {
 
@@ -195,7 +207,9 @@ internal object ChatGptComposerGlass {
                         val icons = slots.mapIndexed { index, slot ->
                             val slotBounds = bounds(slot)
                             entries.asSequence().filter { it !== slot && inside(it, slot) && label(it) in labels[index] }
-                                .map { ChatGptBottomBar.Icon(it.id, bounds(it)) }
+                                .map { ChatGptBottomBar.Icon(it.id, bounds(it),
+                                    (it.node.contentDescription?.toString()?.takeIf(String::isNotBlank)
+                                        ?: it.node.text?.toString().orEmpty()).trim()) }
                                 .filter { (_, icon) ->
                                     slotBounds.contains(icon) && icon.width() in (20f * density).toInt()..(28f * density).toInt() &&
                                         kotlin.math.abs(icon.height() - icon.width()) <= 2
@@ -274,8 +288,10 @@ internal object ChatGptComposerGlass {
                             kotlin.math.abs(r.width() - r.height()) <= 3 && r.height() < view.height * .12f
                     }.minByOrNull { val r = bounds(it); r.width() * r.height() }?.let { e -> header[ChatGptSurface.SIDEBAR] = ComposerCandidate(view, bounds(e), e.id, ChatGptSurface.SIDEBAR) }
                 }
-                val newChat = topEntries.firstOrNull { label(it) in setOf("新聊天", "新话题", "new chat", "new conversation") }
-                val edit = topEntries.firstOrNull { label(it) in setOf("编辑菜单", "edit menu", "更多选项", "more options", "设置", "settings") }
+                val newChatLabels = setOf("新聊天", "新话题", "new chat", "new conversation")
+                val editLabels = setOf("编辑菜单", "edit menu", "更多选项", "more options", "设置", "settings")
+                val newChat = topEntries.firstOrNull { label(it) in newChatLabels }
+                val edit = topEntries.firstOrNull { label(it) in editLabels }
                 if (newChat != null && edit != null) {
                     val editAncestors = ancestry(edit).map { it.id }.toSet()
                     ancestry(newChat).firstOrNull {
@@ -349,14 +365,18 @@ internal object ChatGptComposerGlass {
         private var missingCandidates = false
         private var headerProbe = 0
         private val retryHeader = Runnable {
-            if (!disposed && wasEnabled && anchor.isAttachedToWindow) rebind.run()
+            onSemanticsChanged()
         }
         private var disposed = false
         private var nextProbeAt = 0L
         private var probeDelay = 100L
+        private var rebindQueued = false
         private val rebind = Runnable {
+            rebindQueued = false
             if (!disposed && wasEnabled && anchor.isAttachedToWindow) {
-                candidateKey = ""
+                nextProbeAt = android.os.SystemClock.uptimeMillis() + probeDelay
+                probeDelay = (probeDelay * 2).coerceAtMost(2_000L)
+                if (missingCandidates || backgrounds.any { !attached(it) }) candidateKey = ""
                 val activity = ChatGptWindows.activity(anchor.context)
                 update(findControls(anchor.rootView, popup) { owner, tabs ->
                     if (activity != null) ChatGptBottomBar.update(activity, owner, tabs)
@@ -364,11 +384,11 @@ internal object ChatGptComposerGlass {
             }
         }
         private fun requestRebind(now: Long) {
-            if (!wasEnabled || now < nextProbeAt) return
-            nextProbeAt = now + probeDelay
-            probeDelay = (probeDelay * 2).coerceAtMost(2_000L)
-            anchor.removeCallbacks(rebind)
-            anchor.post(rebind)
+            if (!wasEnabled || disposed || rebindQueued) return
+            rebindQueued = anchor.postDelayed(rebind, (nextProbeAt - now).coerceAtLeast(0L))
+        }
+        fun onSemanticsChanged() {
+            if (!disposed && anchor.isAttachedToWindow) requestRebind(android.os.SystemClock.uptimeMillis())
         }
         private var lastSourceCheck = 0L
         private val frameListener = android.view.ViewTreeObserver.OnPreDrawListener {
@@ -391,7 +411,7 @@ internal object ChatGptComposerGlass {
                 old != bounds
             }.toSet()
             if (moved.isNotEmpty()) ChatGptComposeBackground.invalidate(moved)
-            val enabledPose = config.enabled && config.postureEffectsEnabled
+            val enabledPose = config.enabled && config.postureEffectsEnabled && !config.glassmioEnabled
             val revision = io.github.offlineglass.rendering.PostureGlass.revision(anchor, enabledPose)
             val motion = io.github.offlineglass.rendering.LiquidMotion.sample(anchor, config.liquidViscosity, enabledPose)
             if (revision != lastPose || motion.active || moving) ChatGptComposeBackground.invalidate(backgrounds)
@@ -420,6 +440,12 @@ internal object ChatGptComposerGlass {
                 lastBounds.clear()
                 candidateKey = ""
                 anchor.removeCallbacks(rebind)
+                rebindQueued = false
+                nextProbeAt = 0L
+                probeDelay = 100L
+                headerProbe = 0
+                anchor.removeCallbacks(retryHeader)
+                missingHeaders.remove(anchor)
                 materials.values.forEach { it.suspendRendering() }
                 io.github.offlineglass.rendering.PostureGlass.track(anchor,false)
                 return
@@ -430,7 +456,7 @@ internal object ChatGptComposerGlass {
             val bindings = linkedMapOf<Any, ChatGptSurface>()
             val localCandidates = candidates.filter { it.anchor === anchor }
             localCandidates.forEach { candidate ->
-                ChatGptComposeBackground.find(anchor, candidate.semanticsId, candidate.bounds, candidate.surface in setOf(ChatGptSurface.COMPOSER, ChatGptSurface.SEARCH, ChatGptSurface.POPUP),
+                ChatGptComposeBackground.find(anchor, candidate.semanticsId, candidate.bounds,
                     dock = candidate.surface == ChatGptSurface.COMPOSER || candidate.surface == ChatGptSurface.SEARCH)
                     .forEach { bindings[it] = candidate.surface }
             }
@@ -449,20 +475,25 @@ internal object ChatGptComposerGlass {
                 screen != null && material != null && material.draw(canvas, node, screen, shape)
             }
             boundRoles.forEach { (node, role) ->
-                if (bindings[node] != role) materials[role]?.suspendRendering()
-            }
-            if (next.isNotEmpty() && !missingCandidates) {
-                probeDelay = 100L
-                nextProbeAt = 0L
+                if (bindings[node] != role && role !in bindings.values) materials[role]?.suspendRendering()
             }
             backgrounds = next
             boundRoles = bindings.toMap()
             ChatGptPageSource.bindAll(next, anchor)
             anchor.removeCallbacks(retryHeader)
-            // The native header actions can enter semantics after the drawer
-            // button and editor. A partial first scan must not end discovery.
+            // Both actions must be present before taking ownership of their
+            // shared capsule. Semantics may expose the menu button first.
             val waitingForHeader = !popup && ChatGptSurface.COMPOSER in bindings.values &&
                 ChatGptSurface.SIDEBAR in bindings.values && ChatGptSurface.ACTIONS !in bindings.values
+            if (waitingForHeader) {
+                missingHeaders[anchor] = WeakReference(this)
+            } else {
+                missingHeaders.remove(anchor)
+                if (next.isNotEmpty() && !missingCandidates) {
+                    probeDelay = 100L
+                    nextProbeAt = 0L
+                }
+            }
             if (waitingForHeader && headerProbe < 5) {
                 anchor.postDelayed(retryHeader, 120L shl headerProbe++)
             } else if (!waitingForHeader) headerProbe = 0
@@ -481,6 +512,7 @@ internal object ChatGptComposerGlass {
         }
         fun dispose() {
             disposed = true
+            missingHeaders.remove(anchor)
             anchor.removeCallbacks(rebind)
             anchor.removeCallbacks(retryHeader)
             ChatGptComposeBackground.replace(backgrounds, emptySet())

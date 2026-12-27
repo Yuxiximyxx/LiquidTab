@@ -1,5 +1,6 @@
 package io.github.offlineglass.hook.adapters.weibo
 
+import io.github.offlineglass.hook.glasmio.TopGradientView
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -63,7 +64,7 @@ internal object WeiboHomeTopBar {
         private var ownerRef = WeakReference(owner)
         val overlay = Overlay(activity)
         val hosts = ArrayList<GlassHostLayout>()
-        private val topFade = View(activity).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
+        private val topFade = TopGradientView(activity).apply { importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO }
         private var fadeDark: Boolean? = null
         private val viewport = WeiboHomeViewport(activity, content)
         private val originals = LinkedHashMap<View, Saved>()
@@ -202,6 +203,7 @@ internal object WeiboHomeTopBar {
                 topFade.background = android.graphics.drawable.GradientDrawable(android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM, colors)
                 fadeDark = night
             }
+            topFade.updateBlur(config.topGradientBlurEnabled, feed?.pager)
             val fadeHeight = inset + dp(6)
             if (topFade.layoutParams.height != fadeHeight) topFade.layoutParams = FrameLayout.LayoutParams(-1, fadeHeight)
             val top = geometry.top().roundToInt(); val size = geometry.size().roundToInt()
@@ -211,9 +213,11 @@ internal object WeiboHomeTopBar {
             place(hosts[2], geometry.reward().roundToInt(), top, size, size)
             place(hosts[3], geometry.publish().roundToInt(), top, size, size)
             hosts[1].updateAdapterSlotCount(2, selected)
+            // Reserve the reconstructed row even while native channels are absent or rebinding.
+            viewport.topReservation = top + size
+            updateChannels(top + size)
             viewport.contentDark = dark()
             viewport.update()
-            updateChannels()
             WeiboHomeTopProbe.record(activity, "ready: native channels=2 actions=3 selected=$selected feed=${feed != null} top=$top height=$size ${viewport.report()}")
             hosts.forEach { if (it.visibility != View.VISIBLE) it.visibility = View.VISIBLE }
         }
@@ -227,7 +231,7 @@ internal object WeiboHomeTopBar {
         private var channelProbeAt = 0L
         private var offsetSource: View? = null
         private var offsetReader: java.lang.reflect.Method? = null
-        private fun updateChannels() {
+        private fun updateChannels(targetTop: Int) {
             val page = feed?.branch as? ViewGroup ?: return
             if (channelRow?.isAttachedToWindow != true && SystemClock.uptimeMillis() >= channelProbeAt) {
                 channelProbeAt = SystemClock.uptimeMillis() + 1000L
@@ -299,7 +303,6 @@ internal object WeiboHomeTopBar {
                 }
             }
             row.getLocationInWindow(channelPosition)
-            val targetTop = hosts.firstOrNull()?.let { it.top + it.height } ?: 0
             val nativeTop = channelPosition[1] - contentPosition[1] - row.translationY
             val desiredY = targetTop - nativeTop.toFloat()
             if (row.translationY != desiredY) row.translationY = desiredY
@@ -483,9 +486,9 @@ internal object WeiboHomeTopBar {
             override val skipNavigationSnapshot = true
             override val hasPerFrameScene = true
             override val skipBackdropStableDelay = true
-            override val allowRenderNodeRefresh = true
-            override val forceCompositorFrames = true
-            override val liveBackdropFramePump = true
+            override val allowRenderNodeRefresh = false
+            override val forceCompositorFrames get() = WeiboAdapter.currentTab == 1
+            override val liveBackdropFramePump get() = WeiboAdapter.currentTab == 1
             override val panelHighlightFollowsAllThemes = true
             override fun createNavigationState(context: Context) = state
             private val material = TopBarMaterialPolicy(

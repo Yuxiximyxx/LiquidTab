@@ -13,6 +13,8 @@ import io.github.offlineglass.config.GlassConfig
 /** Retains native artwork, without replaying recycled/hidden native Views. */
 internal class YouTubeTabsRenderer {
     var opticalSelected: Boolean? = null
+    private val accentPaint = Paint()
+    private var lastAccent: Int? = null
     private data class Artwork(val drawable: Drawable, val label: String, val typeface: Typeface?, val state: IntArray, val badge: String?)
     private val artwork = HashMap<Int, Artwork>()
     private var nextRefresh = 0L
@@ -50,20 +52,24 @@ internal class YouTubeTabsRenderer {
                  centerX: Float, centerY: Float, iconScale: Float, config: GlassConfig,
                  opticalSelected: Boolean? = null, dark: Boolean = true,
                  iconOnly: Boolean = config.iconOnly,
-                 localizeLabel: (String) -> String = { it }): Boolean {
+                 localizeLabel: (String) -> String = { it },
+                 captionFraction: Float = 1f, accent: Int? = null): Boolean {
         refresh(binding)
         val item = artwork[index] ?: return false
         val source = binding.source
         val d = source.resources.displayMetrics.density
         val sd = source.resources.displayMetrics.scaledDensity
         val size = 24f * d * 1.08f * iconScale
-        val labelSize = config.textSize * sd * 1.08f * iconScale / config.iconScale.coerceAtLeast(.01f)
-        textPaint.textSize = labelSize; textPaint.typeface = item.typeface
-        textPaint.color = if (dark) android.graphics.Color.WHITE else android.graphics.Color.BLACK
-        val fm = textPaint.fontMetrics
-        val labelHeight = if (iconOnly) 0f else fm.descent - fm.ascent
-        val gap = if (iconOnly) 0f else 2f*d
-        val top = centerY - (size + gap + labelHeight)/2f
+        val caption = if (iconOnly) 0f else captionFraction
+        val fm = if (caption > 0f) {
+            textPaint.textSize = config.textSize * sd * 1.08f * iconScale / config.iconScale.coerceAtLeast(.01f)
+            textPaint.typeface = item.typeface
+            textPaint.color = if (dark) android.graphics.Color.WHITE else android.graphics.Color.BLACK
+            textPaint.alpha = (255f * caption).toInt()
+            textPaint.fontMetrics
+        } else null
+        val gap = 2f * d
+        val top = centerY - (size + (if (fm == null) 0f else (gap + fm.descent - fm.ascent) * caption)) / 2f
         val drawable = item.drawable
         drawable.state = when (opticalSelected) {
             true -> selectedState
@@ -82,12 +88,21 @@ internal class YouTubeTabsRenderer {
             canvas.clipPath(avatarClip)
             drawable.draw(canvas)
             canvas.restoreToCount(save)
+        } else if (accent != null) {
+            if (lastAccent != accent) {
+                accentPaint.colorFilter = android.graphics.PorterDuffColorFilter(accent, android.graphics.PorterDuff.Mode.SRC_IN)
+                lastAccent = accent
+            }
+            val b = drawable.bounds
+            val save = canvas.saveLayer(b.left.toFloat(), b.top.toFloat(), b.right.toFloat(), b.bottom.toFloat(), accentPaint)
+            try { drawable.draw(canvas) } finally { canvas.restoreToCount(save) }
         } else {
             drawable.draw(canvas)
         }
-        if (!iconOnly) canvas.drawText(localizeLabel(item.label), centerX, top+size+gap-fm.ascent, textPaint)
+        if (fm != null) canvas.drawText(localizeLabel(item.label), centerX, top+size+gap-fm.ascent, textPaint)
         item.badge?.let { badge ->
             val x = centerX + size*.42f; val y = top + size*.08f
+            textPaint.typeface = item.typeface
             textPaint.color = 0xFFFF0033.toInt()
             canvas.drawCircle(x, y, if (badge.isEmpty()) 3f*d else 5.5f*d, textPaint)
             if (badge.isNotEmpty()) {

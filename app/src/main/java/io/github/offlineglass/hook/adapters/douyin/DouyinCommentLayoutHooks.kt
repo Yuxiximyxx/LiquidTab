@@ -2,48 +2,108 @@ package io.github.offlineglass.hook.adapters.douyin
 
 import android.app.Activity
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
+import io.github.offlineglass.hook.GlassInstaller
+import io.github.offlineglass.hook.HookConfigReader
 import android.widget.FrameLayout
-import android.widget.ImageView
 import android.widget.LinearLayout
-import android.widget.TextView
 import io.github.offlineglass.hook.compat.XC_MethodHook
 import io.github.offlineglass.hook.compat.XposedBridge
 import java.lang.reflect.Modifier
-import java.lang.ref.WeakReference
 import java.util.WeakHashMap
-import kotlin.math.roundToInt
 
 /** Native compound comment layout; no resource IDs or numeric version bindings. */
 internal object DouyinCommentLayoutHooks {
     private const val WIDGETS = "com.ss.android.ugc.aweme.comment.widget."
     private var installed = false
-    private data class HeightOwnership(val original: Int, var applied: Int)
-    private val imposedHeights = WeakHashMap<View, HeightOwnership>()
-    private val sheets = WeakHashMap<View, WeakReference<ViewGroup>>()
-    private val reported = WeakHashMap<View, Boolean>()
-    private var reports = 0
+    private val sheets = WeakHashMap<View, WeakHashMap<ViewGroup, Unit>>()
+    private val visibleBounds = Rect()
+    private val homeRoots = WeakHashMap<View, Boolean>()
+    private val observers = WeakHashMap<View, ViewTreeObserver.OnPreDrawListener>()
+    private val attachWatched = WeakHashMap<ViewGroup, Unit>()
+    private val layoutGenerations = WeakHashMap<ViewGroup, Int>()
+    fun layoutGeneration(sheet: ViewGroup): Int = layoutGenerations[sheet] ?: 0
 
-    fun requiresNativeNavigationFit(root: View): Boolean {
-        val sheet = sheets[root]?.get() ?: return false
-        return sheet.isAttachedToWindow && sheet.isShown && sheet.alpha > 0f &&
-            sheet.height > 0 && sheet.rootView === root
+    fun markHome(root: View) {
+        homeRoots[root] = true
     }
+
+    private fun registerSheet(sheet: ViewGroup) {
+        val root = sheet.rootView
+        val candidates = sheets.getOrPut(root) { WeakHashMap() }
+        if (candidates.put(sheet, Unit) != null) return
+        sheet.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+            override fun onViewAttachedToWindow(view: View) = Unit
+            override fun onViewDetachedFromWindow(view: View) {
+                sheet.removeOnAttachStateChangeListener(this)
+                candidates.remove(sheet)
+                if (candidates.isNotEmpty()) return
+                sheets.remove(root)
+                val listener = observers.remove(root) ?: return
+                val tree = root.viewTreeObserver
+                if (tree.isAlive) tree.removeOnPreDrawListener(listener)
+            }
+        })
+        // Preloaded sheets share a single traversal and a single inset owner.
+        if (root in observers) return
+        var previousFit: Boolean? = null
+        val weakRoot = java.lang.ref.WeakReference(root)
+        val listener = ViewTreeObserver.OnPreDrawListener {
+            val windowRoot = weakRoot.get() ?: return@OnPreDrawListener true
+            val visible = visibleSheet(windowRoot)
+            if (visible == null && previousFit == null) return@OnPreDrawListener true
+            val context = visible?.context ?: windowRoot.context
+            val activity = DouyinDetailCommentGlass.activity(context) ?: return@OnPreDrawListener true
+            if (homeRoots[windowRoot] != true && activity.javaClass.name !in targetSpec.activityHints)
+                return@OnPreDrawListener true
+            val config = HookConfigReader.read(context, context.packageName)
+            DouyinHomeCommentGlass.update(activity, windowRoot, visible, config)
+            if (config.enabled) {
+                val fit = visible != null && !DouyinHomeCommentGlass.edgeToEdge(windowRoot, visible)
+                if (previousFit != fit) GlassInstaller.setNavigationBarImmersion(activity, !fit)
+                updateNavigationAppearance(activity, windowRoot, visible)
+                previousFit = if (visible != null) fit else null
+            } else previousFit = null
+            true
+        }
+        observers[root] = listener
+        root.viewTreeObserver.addOnPreDrawListener(listener)
+    }
+
+    fun visibleSheet(root: View): ViewGroup? {
+        var match: ViewGroup? = null
+        for (sheet in sheets[root]?.keys ?: return null) {
+            if (!sheet.isAttachedToWindow || !sheet.isShown || sheet.alpha <= .01f ||
+                sheet.rootView !== root || !sheet.getGlobalVisibleRect(visibleBounds) ||
+                visibleBounds.width() < root.width / 2
+            ) continue
+            // The native pager can leave a prepared sheet attached beside the
+            // foreground sheet. Never bind a second visible composer by chance.
+            if (match != null) return null
+            match = sheet
+        }
+        return match
+    }
+
+    fun requiresNativeNavigationFit(root: View): Boolean =
+        visibleSheet(root)?.let { !DouyinHomeCommentGlass.edgeToEdge(root, it) } == true
 
     private data class NavigationAppearance(val color: Int, val darkIcons: Boolean)
     private data class NavigationOwnership(val original: NavigationAppearance, val applied: NavigationAppearance)
     private val navigationAppearance = WeakHashMap<Activity, NavigationOwnership>()
 
-    fun updateNavigationAppearance(activity: Activity, root: View) {
+    fun updateNavigationAppearance(activity: Activity, root: View, sheet: ViewGroup? = visibleSheet(root)) {
+        if (sheet == null && activity !in navigationAppearance) return
         val window = activity.window
         val controller = window.insetsController ?: return
         val light = android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
         val current = NavigationAppearance(window.navigationBarColor, controller.systemBarsAppearance and light != 0)
         val owned = navigationAppearance[activity]
-        val sheet = sheets[root]?.get()?.takeIf { requiresNativeNavigationFit(root) }
         val color = sheet?.let(::panelColor)
         if (color == null) {
             if (owned != null) {
@@ -56,7 +116,10 @@ internal object DouyinCommentLayoutHooks {
             return
         }
 
-        val desired = NavigationAppearance(color, Color.luminance(color) > 0.179f)
+        val desired = NavigationAppearance(
+            if (sheet != null && DouyinHomeCommentGlass.edgeToEdge(root, sheet)) Color.TRANSPARENT else color,
+            Color.luminance(color) > 0.179f,
+        )
         if (current == desired) return
         navigationAppearance[activity] = NavigationOwnership(owned?.original ?: current, desired)
         if (current.color != desired.color) window.navigationBarColor = desired.color
@@ -65,7 +128,7 @@ internal object DouyinCommentLayoutHooks {
         }
     }
 
-    private fun panelColor(sheet: ViewGroup): Int? {
+    fun panelColor(sheet: ViewGroup): Int? {
         // The native sheet has a separate full-width FrameLayout below its scrim.
         var panel: FrameLayout? = null
         for (index in 0 until sheet.childCount) {
@@ -93,6 +156,16 @@ internal object DouyinCommentLayoutHooks {
         runCatching {
             val rootType = Class.forName(WIDGETS + "CommentNestedLayout", false, loader)
             require(ViewGroup::class.java.isAssignableFrom(rootType))
+            XposedBridge.hookAllConstructors(rootType, object : XC_MethodHook() {
+                override fun afterHookedMethod(p: MethodHookParam) {
+                    val sheet = p.thisObject as? ViewGroup ?: return
+                    if (attachWatched.put(sheet, Unit) != null) return
+                    sheet.addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                        override fun onViewAttachedToWindow(view: View) = registerSheet(sheet)
+                        override fun onViewDetachedFromWindow(view: View) = Unit
+                    })
+                }
+            })
             val signature = arrayOf(Boolean::class.javaPrimitiveType!!, Int::class.javaPrimitiveType!!,
                 Int::class.javaPrimitiveType!!, Int::class.javaPrimitiveType!!, Int::class.javaPrimitiveType!!)
             var type: Class<*>? = rootType
@@ -105,7 +178,13 @@ internal object DouyinCommentLayoutHooks {
             val callback = object : XC_MethodHook() {
                 override fun afterHookedMethod(p: MethodHookParam) {
                     val root = p.thisObject as? ViewGroup ?: return
-                    if (rootType.isInstance(root) && root.isAttachedToWindow && root.isShown) repairRoot(root)
+                    if (rootType.isInstance(root) && root.isAttachedToWindow && root.isShown) {
+                        registerSheet(root)
+                        layoutGenerations[root] = layoutGeneration(root) + 1
+                        if (HookConfigReader.startupSnapshot(root.context.packageName)?.enabled == true) {
+                            DouyinPoiCommentHeader.onNativeLayout(root)
+                        }
+                    }
                 }
             }
             XposedBridge::class.java.getMethod("hookMethod", java.lang.reflect.Member::class.java, XC_MethodHook::class.java)
@@ -117,8 +196,7 @@ internal object DouyinCommentLayoutHooks {
                 override fun afterHookedMethod(p: MethodHookParam) {
                     val sheet = p.thisObject as? ViewGroup ?: return
                     if (!sheet.isAttachedToWindow || !sheet.isShown) return
-                    val root = sheet.rootView
-                    if (sheets[root]?.get() !== sheet) sheets[root] = WeakReference(sheet)
+                    registerSheet(sheet)
                 }
             })
             installed = true
@@ -134,118 +212,14 @@ internal object DouyinCommentLayoutHooks {
         return false
     }
 
-    private fun tabBranch(view: View, depth: Int = 0): Boolean {
-        if (isWidget(view, "CommentDmtTabLayout")) return true
-        if (depth >= 3 || view !is ViewGroup || view.childCount > 24) return false
-        for (i in 0 until view.childCount) if (tabBranch(view.getChildAt(i), depth + 1)) return true
+    fun isSheet(view: View): Boolean = isWidget(view, "CommentNestedLayout")
+
+    fun owns(view: View): Boolean {
+        var node: View? = view
+        while (node != null) {
+            if (isSheet(node)) return true
+            node = node.parent as? View
+        }
         return false
-    }
-
-    private fun repairRoot(root: ViewGroup) {
-        // Breadth first, bounded to the sheet shell. Never enter comment lists.
-        val queue = ArrayDeque<ViewGroup>()
-        queue.add(root)
-        var visited = 0
-        while (queue.isNotEmpty() && visited++ < 64) {
-            val group = queue.removeFirst()
-            if (!group.isShown) continue
-            for (i in 0 until group.childCount) {
-                val child = group.getChildAt(i)
-                if (isWidget(child, "FixedCommentViewPager")) {
-                    if (group is LinearLayout && group.orientation == LinearLayout.VERTICAL) repair(group, child)
-                    return
-                }
-            }
-            for (i in 0 until group.childCount) {
-                val child = group.getChildAt(i)
-                if (child is ViewGroup && child.isShown) queue.add(child)
-            }
-        }
-    }
-
-    private fun repair(content: LinearLayout, pager: View) {
-        val pagerIndex = content.indexOfChild(pager)
-        val tabsIndex = (0 until pagerIndex).singleOrNull { tabBranch(content.getChildAt(it)) } ?: return
-        val tabs = content.getChildAt(tabsIndex)
-        if (!tabs.isShown || tabs.height <= 0) return
-        // The native vertical shell places the optional card frame directly
-        // before the tab branch. Its XML declares no vertical spacing here.
-        if (tabsIndex == 0) return
-        val header = content.getChildAt(tabsIndex - 1) as? FrameLayout ?: return
-        if (!header.isShown) return
-        val params = header.layoutParams as? ViewGroup.MarginLayoutParams ?: return
-        val tabsParams = tabs.layoutParams as? ViewGroup.MarginLayoutParams ?: return
-        val density = content.resources.displayMetrics.density
-        val normalGap = (24f * density).roundToInt()
-        val excessive = (64f * density).roundToInt()
-        val gap = tabs.top - header.bottom
-        val oldMargin = params.bottomMargin
-        val oldTabsMargin = tabsParams.topMargin
-        val oldHeight = header.height
-        var headerChanged = false
-        var tabsChanged = false
-        if (gap > (8f * density).roundToInt() && oldMargin >= 0 && oldTabsMargin >= 0 &&
-            kotlin.math.abs(gap - oldMargin - oldTabsMargin) <= 1) {
-            // Keep spacing inside the card. Reclaim only the measured external
-            // margins, including the 24dp left by the previous repair.
-            if (oldMargin > 0) { params.bottomMargin = 0; headerChanged = true }
-            if (oldTabsMargin > 0) { tabsParams.topMargin = 0; tabsChanged = true }
-        }
-
-        // Count visible content conservatively; never crop media/unknown depth.
-        var occupiedBottom = 0
-        var media = false
-        var complete = true
-        val stack = ArrayDeque<Pair<View, Int>>()
-        stack.add(header to 0)
-        val origin = IntArray(2).also(header::getLocationOnScreen)
-        val location = IntArray(2)
-        var visited = 0
-        while (stack.isNotEmpty() && visited++ < 160) {
-            val (view, depth) = stack.removeLast()
-            if (!view.isShown) continue
-            if (view is android.view.SurfaceView || view is android.view.TextureView || view is android.webkit.WebView) media = true
-            val occupied = when (view) {
-                is TextView -> !view.text.isNullOrBlank()
-                is ImageView -> view.drawable != null
-                is ViewGroup -> view !== header && view.background != null
-                else -> view.javaClass != View::class.java || view.isClickable
-            }
-            if (view !== header && occupied && view.width > 0 && view.height > 0) {
-                view.getLocationOnScreen(location)
-                occupiedBottom = maxOf(occupiedBottom, location[1] - origin[1] + view.height)
-            }
-            if (view is ViewGroup) {
-                if (depth >= 8 && view.childCount > 0) { complete = false; continue }
-                for (i in 0 until view.childCount) stack.add(view.getChildAt(i) to depth + 1)
-            }
-        }
-        if (stack.isNotEmpty()) complete = false
-        val owned = imposedHeights[header]
-        val stillOwned = owned != null && params.height == owned.applied
-        if (owned != null && !stillOwned) imposedHeights.remove(header)
-        if (stillOwned && (media || !complete || occupiedBottom == 0)) {
-            // Recycled/async cards must regain their native measurement.
-            params.height = owned!!.original
-            imposedHeights.remove(header); headerChanged = true
-        } else if (!media && complete && occupiedBottom > 0) {
-            val wanted = occupiedBottom + normalGap
-            if ((stillOwned || header.height - occupiedBottom > excessive) && params.height != wanted) {
-                val original = if (stillOwned) owned!!.original else params.height
-                params.height = wanted
-                imposedHeights[header] = HeightOwnership(original, wanted)
-                headerChanged = true
-            }
-        }
-        if (headerChanged) header.layoutParams = params
-        if (tabsChanged) tabs.layoutParams = tabsParams
-        if ((headerChanged || tabsChanged) && reported.put(content, true) == null && reports++ < 6) {
-            val message = "time=${System.currentTimeMillis()} structural=true gap=$gap header=$oldHeight " +
-                "bottomMargin=$oldMargin->${params.bottomMargin} tabMargin=$oldTabsMargin->${tabsParams.topMargin} " +
-                "height=${params.height} occupied=$occupiedBottom\n"
-            android.util.Log.i("OfflineGlassDouyin", "comment repair $message")
-            val destination = java.io.File(content.context.getExternalFilesDir(null), "dy_comment_layout_status.txt")
-            Thread { runCatching { destination.writeText(message) } }.start()
-        }
     }
 }

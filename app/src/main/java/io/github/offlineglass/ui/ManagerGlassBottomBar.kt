@@ -6,7 +6,6 @@ import io.github.offlineglass.hook.setBottomBarSquircle
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.gestures.detectDragGestures
@@ -30,7 +29,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CornerBasedShape
 import androidx.compose.foundation.shape.CornerSize
-import androidx.compose.material3.Icon
 import io.github.offlineglass.ui.ManagerMaterialText as Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -249,20 +247,24 @@ private fun currentManagerHighlight(extraDegrees: Float, enabled: Boolean): High
             LIGHT_REF_Y + s * x + c * y, style.primaryLight.position.z))))
 }
 
-/**
- * The manager uses the same Backdrop -> vibrancy -> blur -> lens pipeline as the
- * injected application bar.  It is intentionally not a separately painted mock.
- */
+internal val io.github.offlineglass.config.GlassConfig.managerFaceAlpha: Float
+    get() = if (glassmioEnabled) 1f - glasmioTransparency / 100f else managerGlassTintAlpha(lightAlpha)
+
+// Both the preview and its reserved slot follow the active height slider.
+internal val io.github.offlineglass.config.GlassConfig.managerBarHeight: Float
+    get() = if (glassmioEnabled) glasmioBarHeight else barHeight
+
+internal fun io.github.offlineglass.config.GlassConfig.withManagerBarHeight(value: Float) =
+    if (glassmioEnabled) copy(glasmioBarHeight = value) else copy(barHeight = value)
+
 @Composable
 internal fun managerBottomBarSlotHeight(config: io.github.offlineglass.config.GlassConfig): Float {
-    val view = LocalView.current
     val density = LocalDensity.current
+    val gap = managerDockGap(config).value
     return with(density) {
-        val gap = (io.github.offlineglass.hook.globalGlassBottomGapPx(view) *
-            if (config.classicNavigation) 2 else 1).toDp().value
         io.github.offlineglass.rendering.BottomBarIndicatorStyle.compactBarHeightPx(
-            config.barHeight.coerceIn(io.github.offlineglass.config.GlassConfig.MIN_BAR_HEIGHT, io.github.offlineglass.config.GlassConfig.MAX_BAR_HEIGHT),
-            density.density,
+            config.managerBarHeight.coerceIn(io.github.offlineglass.config.GlassConfig.MIN_BAR_HEIGHT, io.github.offlineglass.config.GlassConfig.MAX_BAR_HEIGHT),
+            density.density, config.glassmioEnabled,
         ) / density.density + gap + 16f
     }
 }
@@ -275,7 +277,7 @@ fun ManagerGlassBottomBar(
     unselectedColor: Color,
     backdrop: Backdrop,
     containerColor: Color,
-    tabWidthDp: Float = 76f,
+    dynamicColor: Boolean = false,
     liquidGlassEnabled: Boolean = true,
     solidBarEnabled: Boolean = false,
     postureEffectsEnabled: Boolean = true,
@@ -290,11 +292,14 @@ fun ManagerGlassBottomBar(
     lightAlpha: Float = 0.40f,
     darkAlpha: Float = 0.40f,
     classicNavigation: Boolean = false,
+    bottomBarMarginPercent: Float = 100f,
     iconOnly: Boolean = false,
+    glasmioScene: io.github.neoruaa.glasmio.glass.render.Backdrop? = null,
+    glasmioFace: io.github.offlineglass.config.GlasmioFace = io.github.offlineglass.config.GlasmioFace(),
 ) {
     val liquidOptics = liquidGlassEnabled && !solidBarEnabled
     val density = LocalDensity.current
-    val managerBlurPx = with(density) { blurRadius.dp.toPx() }
+    val managerBlurPx = if (solidBarEnabled) 0f else with(density) { blurRadius.dp.toPx() }
     // Keep sampling in source pixel coordinates. The custom blur DSL snaps its
     // downscaled input to a coarse grid, which shimmers on slowly moving text.
     // HWUI performs its own GPU blur optimization without that manual grid.
@@ -304,30 +309,35 @@ fun ManagerGlassBottomBar(
     val view = LocalView.current
     val pages = ManagerPage.available
     val isDark = containerColor.luminance() < 0.5f
-    val configuredFill = if (isDark) Color(0xFF211F26) else Color.White
-    val configuredAlpha = lightAlpha.coerceIn(0f, 0.80f)
-    // Same standard four-tab width policy as GlassInstaller: 12dp minimum
-    // screen-side clearance, otherwise configured per-tab width, centred.
-    val screenWidthPx = view.rootView.width.takeIf { it > 0 }
-        ?: view.resources.displayMetrics.widthPixels
-    val barWidth = with(density) {
-        min((screenWidthPx - 24.dp.toPx()).coerceAtLeast(128.dp.toPx()),
-            pages.size * tabWidthDp.coerceIn(64f, 92f).dp.toPx()).toDp()
+    val glassFill = when {
+        dynamicColor -> containerColor
+        isDark -> Color(0xFF211F26)
+        else -> Color.White
     }
+    val glassTint = glassFill.copy(alpha = lightAlpha.coerceIn(0f, 1f))
+    // The dock reserves the trailing search button before measuring the tabs.
     // Reuse the injected bars' screen-height reference, independently of width.
     val bottomGap = with(density) {
         (io.github.offlineglass.hook.globalGlassBottomGapPx(view) *
-            if (classicNavigation) 2 else 1).toDp()
+            if (classicNavigation) 2 else 1).let {
+            io.github.offlineglass.hook.scaleBottomBarMarginPx(it, bottomBarMarginPercent)
+        }.toDp()
+    }
+    val normalizedHeight = io.github.offlineglass.rendering.BottomBarIndicatorStyle.compactBarHeightPx(
+        barHeight.coerceIn(io.github.offlineglass.config.GlassConfig.MIN_BAR_HEIGHT, io.github.offlineglass.config.GlassConfig.MAX_BAR_HEIGHT),
+        density.density, glasmioScene != null && liquidOptics,
+    ) / density.density
+    if (glasmioScene != null && liquidOptics) {
+        ManagerGlasmioNavigation(selectedPage, onSelectedPage, selectedColor, unselectedColor, glasmioScene,
+            if (dynamicColor) containerColor else null, isDark, normalizedHeight.dp, bottomGap,
+            iconOnly, glasmioFace)
+        return
     }
     val selectedIndex = pages.indexOf(selectedPage).coerceAtLeast(0)
     val tabsBackdrop = rememberLayerBackdrop()
     val combinedBackdrop = remember(backdrop, tabsBackdrop) {
         ManagerCombinedBackdrop(backdrop, tabsBackdrop)
     }
-    val normalizedHeight = io.github.offlineglass.rendering.BottomBarIndicatorStyle.compactBarHeightPx(
-        barHeight.coerceIn(io.github.offlineglass.config.GlassConfig.MIN_BAR_HEIGHT, io.github.offlineglass.config.GlassConfig.MAX_BAR_HEIGHT),
-        density.density,
-    ) / density.density
     // One inset defines both the slot bounds and the nested outline.
     val indicatorHeight = (normalizedHeight - 8f).dp
     val hiddenRefractionHeight = min(24f, (normalizedHeight - 8f) * 0.5f - 1f).dp
@@ -337,10 +347,7 @@ fun ManagerGlassBottomBar(
             cornerSmoothing.coerceIn(-1f, 1f),
         )
     }
-    val contentScale = ManagerBottomBarGeometry(
-        with(density) { barWidth.toPx() }, with(density) { normalizedHeight.dp.toPx() },
-        density.density, pages.size, selectedIndex.toFloat(), 1f, density.fontScale,
-    ).contentScale
+    val contentScale = normalizedHeight / 58f
     val tabIconSize = (28f * contentScale).dp
     val barCornerDp = normalizedHeight * cornerRadiusPercent.coerceIn(15f, 50f) / 100f
     val barShape = remember(barCornerDp, cornerSmoothing) {
@@ -407,7 +414,7 @@ fun ManagerGlassBottomBar(
                 .padding(bottom = bottomGap)
                 // Match injected bars: host width is slot count multiplied by
                 // the configured single-slot width, never a screen fraction.
-                .width(barWidth)
+                .fillMaxWidth()
                 .height(normalizedHeight.dp)
                 .graphicsLayer {
                     translationX = io.github.offlineglass.rendering.BottomBarMotionSprings.panelTranslation(
@@ -484,21 +491,14 @@ fun ManagerGlassBottomBar(
                             iosIndicatorSpecular.copy(alpha = 0f)
                         },
                         onDrawSurface = {
-                            drawRect(if (solidBarEnabled) containerColor else configuredFill.copy(alpha = configuredAlpha))
-                            if (outlineEnabled && liquidOptics && !solidBarEnabled) {
+                            drawRect(if (solidBarEnabled) containerColor else glassTint)
+                            if (outlineEnabled) {
                                 val light = (baseHighlight().style as BloomStroke).primaryLight.position
                                 panelEdge.draw(this, barShape, isDark,
-                                    (if (isDark) .58f else .75f) * darkBarHighlightStrength, light.x, light.y)
+                                    io.github.offlineglass.rendering.GlassEdgeHighlight.panelLightAlpha(isDark, darkBarHighlightStrength),
+                                    light.x, light.y)
                             }
                         },
-                    )
-                    .then(
-                        if (!liquidOptics && outlineEnabled) Modifier.border(
-                            width = 1.dp,
-                            color = if (isDark) Color.White.copy(alpha = 0.32f)
-                            else Color.Black.copy(alpha = 0.24f),
-                            shape = barShape,
-                        ) else Modifier,
                     )
             )
             Row(
@@ -552,15 +552,13 @@ fun ManagerGlassBottomBar(
                         },
                         onDrawSurface = {
                             // Only the hidden source carries its material fill.
-                            drawRect(configuredFill.copy(alpha = configuredAlpha))
-                            if (liquidOptics && !solidBarEnabled) {
-                                val strength = io.github.offlineglass.rendering.BottomBarIndicatorStyle.SPECULAR_MIN_ALPHA *
-                                    io.github.offlineglass.rendering.BottomBarIndicatorStyle.HIDDEN_SPECULAR_GAIN *
-                                    pressProgress().coerceIn(0f, 1f)
-                                if (outlineEnabled && pressProgress() > 0f) {
-                                    val light = (pillHighlight().style as BloomStroke).primaryLight.position
-                                    hiddenEdge.draw(this, hiddenShape, isDark, strength * 2f * darkBarHighlightStrength, light.x, light.y)
-                                }
+                            drawRect(glassTint)
+                            val hiddenProgress = pressProgress()
+                            if (liquidOptics && outlineEnabled && hiddenProgress > .001f) {
+                                val light = (baseHighlight().style as BloomStroke).primaryLight.position
+                                hiddenEdge.draw(this, hiddenShape, isDark,
+                                    io.github.offlineglass.rendering.GlassEdgeHighlight.panelLightAlpha(isDark, darkBarHighlightStrength),
+                                    light.x, light.y, hiddenProgress = hiddenProgress)
                             }
                         },
                     )
@@ -798,23 +796,18 @@ private fun androidx.compose.foundation.layout.RowScope.ManagerTabs(
                         indication = null,
                     ) { onSelected(index) } else Modifier,
                 ),
-            verticalArrangement = Arrangement.spacedBy(contentScale.dp, Alignment.CenterVertically),
+            verticalArrangement = Arrangement.spacedBy(1.dp, Alignment.CenterVertically),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Icon(
-                imageVector = if (selected) page.selectedIcon else page.unselectedIcon,
-                contentDescription = managerText(page.title),
-                modifier = Modifier.width(iconSize).height(iconSize),
-                tint = if (selected) selectedColor else unselectedColor,
-            )
+            ManagerTabIcon(page, selected, iconSize, if (selected) selectedColor else unselectedColor)
             if (!iconOnly) Text(
-                text = page.title,
+                text = managerText(page.title),
                 color = if (selected) selectedColor else unselectedColor,
-                fontSize = (11f * contentScale).sp,
-                lineHeight = (12f * contentScale).sp,
+                fontSize = (10f * contentScale).sp,
+                lineHeight = 12.sp,
                 maxLines = 1,
                 style = androidx.compose.ui.text.TextStyle(platformStyle = androidx.compose.ui.text.PlatformTextStyle(includeFontPadding = false)),
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
             )
         }
     }
@@ -865,4 +858,12 @@ private class ManagerCombinedBackdrop(
         with(first) { drawBackdrop(density, coordinates, layerBlock, downscaleFactor) }
         with(second) { drawBackdrop(density, coordinates, layerBlock, downscaleFactor) }
     }
+}
+
+@Composable
+internal fun managerDockGap(config: io.github.offlineglass.config.GlassConfig) = with(LocalDensity.current) {
+    val base = io.github.offlineglass.hook.globalGlassBottomGapPx(LocalView.current)
+    io.github.offlineglass.hook.scaleBottomBarMarginPx(
+        base * (if (config.classicNavigation) 2 else 1), config.bottomBarMarginPercent
+    ).toDp()
 }

@@ -54,9 +54,9 @@ jobs:
           "$SDK/zipalign" -p -f 4 "$SRC" dist/aligned.apk
           "$SDK/apksigner" sign --ks "$RUNNER_TEMP/liquidtab-release.keystore" \
             --ks-pass env:STORE_PASSWORD --ks-key-alias "$KEY_ALIAS" --key-pass env:KEY_PASSWORD \
-            --out dist/LiquidTab-2.1.15-release.apk dist/aligned.apk
+            --out dist/LiquidTab-3.0.2-fork.1-release.apk dist/aligned.apk
           rm dist/aligned.apk
-          "$SDK/apksigner" verify --print-certs dist/LiquidTab-2.1.15-release.apk
+          "$SDK/apksigner" verify --print-certs dist/LiquidTab-3.0.2-fork.1-release.apk
           ls -lh dist
 
       - name: Upload artifact
@@ -69,71 +69,33 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v2.1.15
-          name: LiquidTab 2.1.15（fork：掌盟平白定案——自采背景经 videoBackdrop 供给）
+          tag_name: v3.0.2-fork.1
+          name: LiquidTab 3.0.2-fork.1（fork：合并上游 3.0.2，掌盟透明条身）
           body: |
-            ## LiquidTab 2.1.15（Yuxiximyxx fork）
+            ## LiquidTab 3.0.2-fork.1（Yuxiximyxx fork）
 
-            versionName 2.1.15 / versionCode 238。基线仍为 upstream
-            tag v2.1.2 + fork 适配，证书与 2.0.1–2.1.14 相同，
-            可直接覆盖升级。本版**只动掌盟（qtl）**；小黑盒
-            本版不碰。**均为代码层修复，未经真机验证**：
+            versionName 3.0.2 / versionCode 30201。合并上游
+            big-dictator/LiquidTab v3.0.2，保留 fork 的掌盟与
+            小黑盒适配；证书与 fork 历史版本相同，可直接覆盖
+            fork 旧版，与上游原版签名不同不能互相覆盖，需先
+            卸载原版。未经真机验证。
 
-            ### 2.1.14 真机复验定案（日志 + 截图像素）
+            ### 上游 3.0.2 新内容
 
-            - 【实证-日志】2.1.14 的宿主软件捕获链是通的：
-              backdrop 行 mode=software、samplePending
-              true→false 落账、snapshot commit 恒
-              committed-leaf（artwork 健康）；且宿主捕获
-              idle 间隔为 0、每个 pre-draw 都在重捕，不是
-              只采了一张旧图。
-            - 【实证-像素】失败形态由黑变平白：截图条内全条
-              均匀 (247,247,247)；条上方紧邻的 feed 卡片
-              深色多彩、底边距条顶约 20px，整段落在捕获
-              padding 带与折射可达范围内，条内却零色调。
-              故平白来自位图内容本身——位图里没有页面
-              内容，条身只剩浅色主题近白的 surface 填充。
-            - 【推断】宿主 captureBackdrop 在 pre-draw 时机
-              对父层 root.draw()：该帧内容尚未绘制、且
-              dirty-opaque 的视图会跳过自身绘制，捕获到的
-              只有背景层；美团软件路径的源是 WebView（软
-              件绘制必出内容），与掌盟原生树不同。此点为
-              机制推断（宿主位图内容无日志可见）。
+            - 新增微信读书、番茄免费小说液态玻璃适配。
+            - 渐变模糊效果回归，调整部分应用控件。
+            - 含 2.2.0 小米桌面液态玻璃与底栏折叠、
+              3.0.1 HyperOS 控制中心定制。
 
-            ### 本版修法（只动 qtl）
+            ### fork 定制
 
-            - 改**自采背景**：不再依赖宿主的 pre-draw 捕获。
-              导航状态在待采/场景脏时，经 host.post 把捕获
-              排到本帧遍历完成之后（稳态、脏标记已清），把
-              场景（qt_content）以全窗几何、1/2 缩放软件
-              绘制进自有位图。
-            - 自采位图经 **videoBackdrop()** 通道供给：该
-              通道在宿主 drawBackdropContent 中优先级最
-              高，按窗口几何把位图裁回条身后方；每次捕获
-              epoch 递增并刷新宿主。宿主软件路径保留作自
-              采首图就绪前的兜底。
-            - 新增位图内容探针日志（self backdrop 行：不透
-              明占比 + 顶部/中部色带均值），下一轮导日志
-              即可直接判定自采位图有没有内容。
-            - skipLiveBackdrop 恒 true 不变；已验好的点击
-              对位、选中映射、内容铺底、商城槽位、发布圆
-              钮一律未动。
+            - 掌盟：条身改透明（不要白条），填充不透明度
+              压到 0，只留玻璃折射与图标文字；主条与发布
+              钮保持彻底断开。
+            - 小黑盒：适配原样保留，未改逻辑。
 
-            ### 复验要点
+            ### 待真机验
 
-            - 掌盟强停重开：首页与「发现 → 活动」子页各停
-              留观察——底栏应是有内容的玻璃（能透出条身
-              后方的 feed 内容），不再整条平白或黑底；切
-              tab 流畅、高亮对位、药丸颜色一致不回退。
-            - 若仍平白：请再导出一次 LSPosed 日志发回，看
-              [OfflineGlass][QTL] self backdrop 行的
-              opaque 与 topRGB/midRGB 继续定案。
-            - 小黑盒本版未动，无需复验。
-
-            ### 注意
-
-            - 冲突提醒：小黑盒请勿与 BetterHeybox 自带液态
-              玻璃底栏同时开启（工具箱 v1.10.0 起已移除其
-              小黑盒底栏功能，用工具箱版则无此冲突）。
-            - 本 fork 使用自有签名，与上游原版不能互相覆盖安装。
+            掌盟透明条身与发布钮断开、小黑盒、微信读书/
+            番茄新适配、渐变模糊。
           files: dist/*.apk

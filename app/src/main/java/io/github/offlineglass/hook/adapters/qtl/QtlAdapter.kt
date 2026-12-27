@@ -104,6 +104,19 @@ internal object QtlAdapter : TargetAdapter {
     // 的黑底位图永远不会直接画进在屏位图。
     override val stagedNavigationSnapshot = true
 
+    // 3.0.2-fork.1 小乐新定案: 掌盟条身要透明不要白条。
+    // 旧版 backdrop 位图无内容时只剩 surface 填充, 条身呈
+    // 不透明白 (247,247,247); 现把条身填充不透明度压到 0,
+    // 只留液态玻璃折射/高光与图标文字, 背景采样仍走
+    // QtlNavigationState 自采位图 (不含玻璃层本身)。
+    override fun absoluteBarOpacity(config: GlassConfig): Float = 0f
+
+    override fun glassSurfaceFillColor(
+        dark: Boolean,
+        selectedIndex: Int,
+        defaultColor: Int,
+    ): Int = Color.TRANSPARENT
+
     override fun createNavigationState(context: Context, host: GlassHostLayout): AppNavigationState =
         QtlNavigationState(host)
 

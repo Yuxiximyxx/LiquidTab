@@ -39,7 +39,12 @@ internal class XhsNoteCapsule(private val owner: View, name: String) {
              recordBackdrop: (Canvas) -> Unit, drawPress: ((Canvas) -> Unit)? = null) {
         val density = owner.resources.displayMetrics.density
         clip.setBottomBarSquircle(rect, rect.height() / 2f, config.cornerSmoothing)
-        if ((!dark || shadowColor != DEFAULT_SHADOW) && canvas.isHardwareAccelerated)
+        if (config.solidBarEnabled) {
+            io.github.offlineglass.rendering.FlatGlassSurface.draw(canvas, clip, paint,
+                if (tint ushr 24 == 255) tint else sceneBase, dark, density, config.outlineEnabled)
+            return
+        }
+        if (!config.glassmioEnabled && (!dark || shadowColor != DEFAULT_SHADOW) && canvas.isHardwareAccelerated)
             drawShadow(canvas, rect, config, density, shadowColor)
         val save = canvas.save()
         canvas.clipPath(clip)
@@ -48,18 +53,10 @@ internal class XhsNoteCapsule(private val owner: View, name: String) {
         paint.style = Paint.Style.FILL
         paint.color = tint
         canvas.drawRect(rect, paint)
-        drawPress?.invoke(canvas)
+        if (config.liquidGlassEnabled) drawPress?.invoke(canvas)
         canvas.restoreToCount(save)
         if (config.outlineEnabled) {
-            if (config.liquidGlassEnabled && !config.solidBarEnabled) {
-                drawHighlight(canvas, rect, config, density, highlightStrength, dark)
-            } else {
-                paint.style = Paint.Style.STROKE
-                paint.strokeWidth = density * 0.6f
-                paint.color = 0x0AFFFFFF
-                paint.alpha = (10 * highlightStrength).toInt()
-                canvas.drawPath(clip, paint)
-            }
+            drawHighlight(canvas, rect, config, density, highlightStrength, dark)
         }
     }
 

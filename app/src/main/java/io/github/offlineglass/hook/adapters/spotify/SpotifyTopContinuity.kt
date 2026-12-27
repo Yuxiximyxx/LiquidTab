@@ -68,7 +68,6 @@ internal object SpotifyTopContinuity {
         private var intended: Page?=null
         private var intentAt=0L
         private val poll=HashMap<String,Int>()
-        private var lastOffer=0L
         private var leavingAt=0L
         private var animator: ValueAnimator?=null
         private var config=HookConfigReader.read(activity,activity.packageName)
@@ -77,7 +76,7 @@ internal object SpotifyTopContinuity {
         private var animationAt=0L
         private var configAt=0L
         private val gradient=SpotifyTopGradient()
-        private val veil=object: View(activity),AdapterOwnedOverlay {}.apply {
+        private val veil=io.github.offlineglass.hook.glasmio.TopGradientView(activity).apply {
             background=gradient;translationZ=17f*resources.displayMetrics.density
             visibility=View.GONE
         }
@@ -114,8 +113,6 @@ internal object SpotifyTopContinuity {
         private var rightOpacity=0f
         private var titleOpacity=0f
         private var observer: ViewTreeObserver?=null
-        private var sceneAt=Long.MIN_VALUE
-        private var cachedScene=emptyList<View>()
         private var leftHost: GlassHostLayout?=null
         private var rightHost: GlassHostLayout?=null
         var stopped=false;private set
@@ -165,16 +162,19 @@ internal object SpotifyTopContinuity {
             if(current?.page==source && leavingAt==0L) { leavingAt=SystemClock.uptimeMillis() }
         }
         fun offer(page: Page,config: GlassConfig,left: Rect,right: Rect?,title: String,camera: Drawable?,avatar: ()->Boolean,action: ()->Boolean,source: View) {
+            val previous=current
+            if(intended==null && leavingAt==0L && layer.visibility==View.VISIBLE && previous?.page==page &&
+                previous.source.get()===source && previous.config==config && previous.left==left &&
+                previous.right==right && previous.title==title && previous.camera===camera)return
             val offer=Offer(page,config,Rect(left),right?.let { Rect(it) },title,camera,avatar,action,WeakReference(source))
             cache[page]=offer
             if(!accepts(page))return
-            intended=null;lastOffer=SystemClock.uptimeMillis();leavingAt=0L
+            intended=null;leavingAt=0L
             this.config=config
             if(leftHost==null) {
                 leftHost=host(false).also { layer.addView(it,FrameLayout.LayoutParams(1,1)) }
                 rightHost=host(true).also { layer.addView(it,FrameLayout.LayoutParams(1,1)) }
             }
-            val previous=current
             current=offer
             if(previous?.page!=page) controls.forEach { (key,ref) ->
                 if(key!=page)ref.get()?.visibility=View.GONE
@@ -191,7 +191,12 @@ internal object SpotifyTopContinuity {
                 layer.layout(0,0,decor.width,decor.height);place()
             }
             veil.visibility=View.VISIBLE
-            gradient.setFadeHeight((left.bottom+if(page==Page.HOME)62*d else 110*d).roundToInt())
+            val fadeHeight = if (config.topGradientBlurEnabled) {
+                decor.rootWindowInsets?.getInsets(android.view.WindowInsets.Type.statusBars())?.top
+                    ?: left.top.coerceAtLeast(0)
+            } else (left.bottom+if(page==Page.HOME)62*d else 110*d).roundToInt()
+            gradient.setFadeHeight(fadeHeight)
+            if (veil.layoutParams.height != fadeHeight) veil.layoutParams = veil.layoutParams.apply { height = fadeHeight }
             SpotifyTopDrawer.bind(veil,activity)
         }
         private fun transition(next: Offer) {
@@ -258,6 +263,8 @@ internal object SpotifyTopContinuity {
                 activity.resources.configuration.orientation!=android.content.res.Configuration.ORIENTATION_PORTRAIT) {
                 layer.visibility=View.GONE;veil.visibility=View.GONE
             }
+            val progressive = config.topGradientBlurEnabled
+            veil.updateBlur(progressive, null, if (progressive && veil.visibility == View.VISIBLE) scene() else null)
             return true
         }
         private fun host(right: Boolean): GlassHostLayout {
@@ -287,6 +294,18 @@ internal object SpotifyTopContinuity {
                             if(value==Page.SEARCH && image!=null) {
                                 val size=(24f*d).roundToInt();val x=(cx-size/2).roundToInt();val y=(cy-size/2).roundToInt()
                                 image.setBounds(x,y,x+size,y+size);image.alpha=(255*alpha).roundToInt().coerceIn(0,255);image.draw(canvas)
+                            } else if(value==Page.SEARCH) {
+                                // The Compose scanner has no ImageView drawable.
+                                // Keep its camera glyph in the shared transition.
+                                ink.color=Color.WHITE;ink.alpha=(255*alpha).roundToInt()
+                                ink.style=Paint.Style.STROKE;ink.strokeWidth=1.7f*d
+                                path.rewind()
+                                path.moveTo(cx-9f*d,cy-5f*d);path.lineTo(cx-4f*d,cy-5f*d)
+                                path.lineTo(cx-2f*d,cy-8f*d);path.lineTo(cx+2f*d,cy-8f*d)
+                                path.lineTo(cx+4f*d,cy-5f*d);path.lineTo(cx+9f*d,cy-5f*d)
+                                path.lineTo(cx+9f*d,cy+7f*d);path.lineTo(cx-9f*d,cy+7f*d);path.close()
+                                canvas.drawPath(path,ink);canvas.drawCircle(cx,cy+d,3.3f*d,ink)
+                                ink.style=Paint.Style.FILL
                             } else if(value==Page.LIBRARY) {
                                 ink.color=Color.WHITE;ink.alpha=(255*alpha).roundToInt().coerceIn(0,255);ink.strokeWidth=2f*d
                                 canvas.drawLine(cx-radius,cy,cx+radius,cy,ink);canvas.drawLine(cx,cy-radius,cx,cy+radius,ink)

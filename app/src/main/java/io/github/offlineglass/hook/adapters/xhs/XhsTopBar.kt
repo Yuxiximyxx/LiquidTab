@@ -1,5 +1,6 @@
 package io.github.offlineglass.hook.adapters.xhs
 
+import io.github.offlineglass.hook.glasmio.TopGradientView
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -63,6 +64,10 @@ internal object XhsTopBar {
     }
     private class Overlay(context: Context) : FrameLayout(context), AdapterOwnedOverlay {
         var foregroundChanged: ((Boolean) -> Unit)? = null
+        var sidebarProgress = 0f
+        override fun dispatchTouchEvent(event: MotionEvent): Boolean =
+            (sidebarProgress == 0f || event.actionMasked == MotionEvent.ACTION_CANCEL) &&
+                super.dispatchTouchEvent(event)
         init { clipChildren = false; clipToPadding = false }
         override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
             super.onWindowFocusChanged(hasWindowFocus)
@@ -129,7 +134,7 @@ internal object XhsTopBar {
         private var settledRecovery: Runnable? = null
         private val foregroundUpdate = Runnable { if (!stopped) recoverForegroundMaterial() }
         private fun foreground(): Boolean = activity.hasWindowFocus() && root.windowVisibility == View.VISIBLE &&
-            overlay.isShown && nativeTabs.isShown && config.enabled && config.xhsTopBar
+            overlay.isShown && nativeTabs.isShown && config.enabled
         private fun recoverForegroundMaterial() {
             val active = foreground()
             if (!active) {
@@ -159,7 +164,7 @@ internal object XhsTopBar {
                     }
             }.also { root.postDelayed(it, 64L) }
         }
-        private val topGradient = View(activity).apply {
+        private val topGradient = TopGradientView(activity).apply {
             isClickable = false; isFocusable = false; translationZ = -1f
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }
@@ -292,9 +297,9 @@ internal object XhsTopBar {
             if (excluded.add(view)) backdrop.changed(view)
         }
         fun clear(view: View?) {
-            if (view == null) return
-            if (!backgrounds.containsKey(view)) backgrounds[view] = view.background
-            if (view.background != null) view.background = null
+            val background = view?.background ?: return
+            backgrounds[view] = background
+            view.background = null
         }
         fun scan() {
             scanDirty = false
@@ -320,11 +325,9 @@ internal object XhsTopBar {
             nativeCells = if (following != null && explore != null)
                 listOf(following, explore) + nativeOrder.filter { it !== following && it !== explore }
                 else nativeOrder
-            menuSource = XhsTopBinding.headerAction(nativeTabs, false, 0x7f0930d1)
-            searchSource = XhsTopBinding.headerAction(nativeTabs, true, 0x7f092e7c)
-            // x8d.b0.t0() -> 0x7f0908ae; x8d.k observes this exact native click.
-            channelSource = root.findViewById(0x7f0908ae)
-            channelRow = XhsTopBinding.channelRow(root) ?: root.findViewById(0x7f09110f)
+            menuSource = XhsTopBinding.headerAction(nativeTabs, false)
+            searchSource = XhsTopBinding.headerAction(nativeTabs, true)
+            channelRow = XhsTopBinding.channelRow(root)
             channelSelection.bind(channelRow)
             val nativeBar = XhsTopBinding.find(root) {
                 it.javaClass.name == "com.xingin.xhs.homepage.tabbar.TabBarView"
@@ -335,9 +338,9 @@ internal object XhsTopBar {
             clearedChrome = (channelRow?.parent as? View)?.takeIf {
                 it.javaClass.name == "com.google.android.material.appbar.AppBarLayout"
             }
-            channelSource = channelRow?.let { row ->
-                row.findViewById<View>(0x7f0908ae)?.takeIf { it is android.widget.ImageView }
-                    ?: XhsTopBinding.find(row) { it is android.widget.ImageView && it.hasOnClickListeners() }
+            channelSource = (channelRow as? ViewGroup)?.let { row ->
+                (0 until row.childCount).map(row::getChildAt)
+                    .singleOrNull { it is android.widget.ImageView && it.hasOnClickListeners() }
             }
             panel = null
             val bottom = ArrayList<GlassHostLayout>()
@@ -366,7 +369,7 @@ internal object XhsTopBar {
                     selected = { if (role == 1) selection.coerceAtLeast(0) else 0 },
                     onSelect = if (role == 1) { index ->
                         val target = nativeCells.getOrNull(index)
-                        if (ready && !stopped && config.enabled && config.xhsTopBar &&
+                        if (ready && !stopped && config.enabled &&
                             target?.isAttachedToWindow == true && target.isEnabled && target.rootView === root) {
                             XhsTopBinding.spacer(channelSheet())?.let(::click)
                             if (nativeCells.getOrNull(index) !== target || !target.isAttachedToWindow ||
@@ -387,7 +390,7 @@ internal object XhsTopBar {
                 configPending = true; configAt = now
                 worker.execute {
                     val value = runCatching { HookConfigReader.read(activity, activity.packageName) }.getOrNull()
-                    root.post { if (!stopped && value != null) { config = value; root.invalidate() }; configPending = false }
+                    root.post { if (!stopped && value != null && (!config.glassmioEnabled || value != config)) { config = value; root.invalidate() }; configPending = false }
                 }
             }
             // Layout events are hints, not permission to rescan for every
@@ -400,7 +403,7 @@ internal object XhsTopBar {
             var visible = nativeTabs.isShown
             while (parent != null && parent !== root) { if (parent.alpha < .01f) visible = false; parent = parent.parent as? View }
             val home = homeTab?.takeIf { it.isAttachedToWindow }
-            if (!config.enabled || !config.xhsTopBar) {
+            if (!config.enabled) {
                 overlay.visibility = View.GONE; restoreNative(); return true
             }
             if (scanned || !marketBackdrop.discovered) marketBackdrop.discover()
@@ -426,6 +429,14 @@ internal object XhsTopBar {
 
             nativeTabs.getLocationInWindow(position); root.getLocationInWindow(rootPosition)
             val top = position[1] - rootPosition[1] + (nativeTabs.height - dp(40)) / 2
+            val sidebarProgress = XhsSidebar.progress(root)
+            if (overlay.sidebarProgress != sidebarProgress) {
+                overlay.sidebarProgress = sidebarProgress
+                overlay.alpha = 1f - sidebarProgress
+                overlay.importantForAccessibility = if (sidebarProgress > 0f)
+                    View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS else View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+            }
+            overlay.translationY = -(top + dp(56)) * sidebarProgress
             headerBottom = top + dp(40) + dp(10)
             XhsTopNotifications.update(root, headerBottom)
             val lp = controls.layoutParams as FrameLayout.LayoutParams
@@ -439,6 +450,11 @@ internal object XhsTopBar {
             channel.ink = color
             channel.expanded = channelSheet() != null
             val channelWidth = if (discovery) channel.preferredWidth((root.width - dp(260)).coerceAtLeast(dp(66))) else 0
+            val searchAtBottom = config.xhsDetachedSearch && bottomHosts.any { host ->
+                host.isAttachedToWindow && XhsAdapter.barLayout(host.config, host.width, host.height, d,
+                    host.adapterSlotCount)?.actionIndex == XhsSearch.INDEX
+            }
+            controls.showSearch(!searchAtBottom)
             controls.update(channelWidth, selection, color, activity.hasWindowFocus())
             topHosts[1].updateAdapterSlotCount(3, selection)
             hide(nativeTabs); hide(menuSource); hide(searchSource)
@@ -463,6 +479,7 @@ internal object XhsTopBar {
         }
         fun updateStatusGradient() {
             // Bilibili/YouTube's curve and extent, with peak alpha reduced from 242 to 160.
+            topGradient.updateBlur(config.topGradientBlurEnabled, null, if (config.topGradientBlurEnabled) backdrop.views() else null)
             if (gradientNight != night) {
                 topGradient.background = XhsTopTheme.statusGradient(night)
                 gradientNight = night
@@ -582,7 +599,7 @@ internal object XhsTopBar {
                 if (view.visibility == View.INVISIBLE) view.visibility = visibility
             }
             decorativeVisibility.clear()
-            backgrounds.forEach { (v, bg) -> v.background = bg }; backgrounds.clear()
+            backgrounds.forEach { (v, bg) -> if (v.background == null) v.background = bg }; backgrounds.clear()
             heights.forEach { (v, h) -> if (v.layoutParams.height != h) v.layoutParams = v.layoutParams.apply { height = h } }; heights.clear()
             offsets.forEach { (v, y) -> v.translationY = y }; offsets.clear()
             clipping.forEach { (v, state) -> v.clipChildren = state.first; v.clipToPadding = state.second }; clipping.clear()

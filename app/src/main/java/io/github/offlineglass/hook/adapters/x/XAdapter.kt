@@ -9,6 +9,7 @@ import android.view.ViewGroup
 import android.view.WindowInsets
 import android.widget.FrameLayout
 import io.github.offlineglass.hook.compat.XposedBridge
+import io.github.offlineglass.hook.GlassHostLayout
 import io.github.offlineglass.hook.GlassInstaller
 import java.lang.ref.WeakReference
 import io.github.offlineglass.hook.NavigationCandidate
@@ -39,22 +40,27 @@ internal object XAdapter : TargetAdapter {
     override fun isOpticalSurfaceTab(selectedIndex: Int) = selectedIndex == 2
     override val retainsExistingBackdropRenderNode = true
     override fun createNavigationState(context: android.content.Context,
-        host: io.github.offlineglass.hook.GlassHostLayout): AppNavigationState =
+        host: GlassHostLayout): AppNavigationState =
         object : AppNavigationState {
             private val collapse = XChromeCollapseController(host).also { collapseControllers[host] = it }
+            private val grokInset = XGrokViewport.NativeInset()
             private val indicatorGeometry = android.graphics.RectF()
-            override fun hostPanelWidth(defaultWidth: Int) = collapse.width(defaultWidth)
-            override fun hostPanelHeight(defaultHeight: Int) = collapse.height(defaultHeight)
+            override fun animatedBarLayout(base: io.github.offlineglass.hook.adapters.AdapterBarLayout?, width: Int, height: Int) =
+                collapse.panelLayout() ?: base
+            override fun animatedPanelCornerExtent() = collapse.panelLayout()?.let {
+                minOf(it.mainWidth, collapse.panelHeight.toFloat())
+            }
             override fun interceptNavigationTouch(host: View, event: android.view.MotionEvent) = collapse.intercept(event)
-            override fun allowsHostTouch(): Boolean = !drawerActive
+            override fun allowsHostTouch(): Boolean = !detailActive
             override fun navigationBarGeometry(): android.graphics.RectF? {
                 if (!collapse.morphing) return null
                 // Indicator dimensions are endpoint-owned, independent of the shell's spring.
                 val h = if (XBottomBarHooks.selectedIndex == 0)
                     XChromeCollapsePolicy.mix(collapse.fullHeight.toFloat(), collapse.collapsedPanelSize.toFloat(), collapse.progress)
                     else (if (collapse.expanding) collapse.fullHeight else collapse.collapsedPanelSize).toFloat()
-                val center = host.height / 2f
-                indicatorGeometry.set(0f, center - h / 2f, host.width.toFloat(), center + h / 2f)
+                val panel = collapse.panelLayout()
+                val center = panel?.mainCenterY(host.height.toFloat()) ?: host.height / 2f
+                indicatorGeometry.set(0f, center - h / 2f, panel?.mainWidth ?: host.width.toFloat(), center + h / 2f)
                 return indicatorGeometry
             }
             override fun indicatorHorizontalGeometry(center: Float, width: Float): Pair<Float, Float>? {
@@ -74,7 +80,11 @@ internal object XAdapter : TargetAdapter {
                     else XChromeCollapsePolicy.indicatorWidth(expandedWidth, compactWidth, p, collapse.expanding)
             }
             override fun onHostWindowFocusChanged(hasFocus: Boolean) { collapse.requestRefresh() }
-            override fun dispose() { collapseControllers.remove(host); collapse.dispose() }
+            override fun dispose() {
+                grokInset.release()
+                collapseControllers.remove(host)
+                collapse.dispose()
+            }
             private var surfaceMode: Boolean? = null
             // Coil hardware bitmaps are valid on every X page. A software
             // root.draw() also poisons Compose's cached layer canvas on failure.
@@ -94,15 +104,31 @@ internal object XAdapter : TargetAdapter {
                 return true
             }
             override fun onHostFrame(host: View) {
+                if (host !is GlassHostLayout) return
                 syncChromeOrder(host)
                 collapse.refresh()
-                XGrokViewport.update(host)
+                XGrokViewport.update(host, composeViewRef?.get(), grokInset, chromeVisible && host.config.enabled)
             }
             override fun performTap(host: View, source: ViewGroup?, index: Int, slotCount: Int) =
                 dispatchNavigationTap(source, index, slotCount)
-            override fun draw(canvas: Canvas, frame: AdapterNavigationFrame) =
-                drawNavigation(canvas, frame, collapse.progress, collapse.fullWidth, collapse.collapsedPanelSize,
+            override fun draw(canvas: Canvas, frame: AdapterNavigationFrame) {
+                // Glasmio samples each icon from its original cell, then folds that cell.
+                // Moving the source too would offset the icon twice and clip later tabs.
+                if (frame.glasmio) {
+                    drawNavigation(canvas, frame)
+                    return
+                }
+                val panel = collapse.panelLayout()
+                val save = canvas.save()
+                if (panel != null) {
+                    canvas.translate(panel.mainLeft, panel.mainBottomY(frame.height.toFloat()) - collapse.panelHeight)
+                }
+                drawNavigation(canvas, if (panel == null) frame else frame.copy(
+                    width = panel.mainWidth.toInt(), height = collapse.panelHeight,
+                ), collapse.progress, collapse.fullWidth, collapse.collapsedPanelSize,
                     collapse.morphing && frame.selectedIndex == 0)
+                canvas.restoreToCount(save)
+            }
             override fun resolveSelectedIndex(source: ViewGroup?, slotCount: Int): Int? =
                 XBottomBarHooks.selectedIndex.takeIf { it in 0 until slotCount }
             override fun pageAllowsNavigation(root: View?): Boolean =
@@ -136,7 +162,7 @@ internal object XAdapter : TargetAdapter {
     /** 帖子详情页中（postdetail 组件存活）；详情页无原生底栏，全 chrome 隐藏。 */
     @Volatile private var detailActive = false
     private var detailComponentActive = false
-    private var mediaGalleryActive = false
+    private var fullScreenMediaActive = false
     private var semanticReplyActive = false
     private var composerPageActive = false
     private var drawerActive = false
@@ -154,11 +180,12 @@ internal object XAdapter : TargetAdapter {
         fabRef?.get()?.takeIf { it.parent === host.parent }?.setCollapseGeometry(host, progress, fullWidth, panelHeight)
     }
 
-    private fun syncChromeOrder(host: View) {
+    private fun syncChromeOrder(host: GlassHostLayout) {
         val parent = host.parent as? ViewGroup ?: return
         val compose = composeViewRef?.get()?.takeIf { it.parent === parent } ?: return
         val shim = shimRef?.get()?.takeIf { it.parent === parent } ?: return
         val fab = fabRef?.get()?.takeIf { it.parent === parent }
+        fab?.syncMaterial(host, compose)
         // Repair relative order only. Promoting both controls to the last
         // position independently would make every pre-draw request layout.
         if (parent.indexOfChild(shim) < parent.indexOfChild(compose)) shim.bringToFront()
@@ -175,6 +202,7 @@ internal object XAdapter : TargetAdapter {
 
     internal fun onSelectedTabChanged() {
         // Grok retains its bar, but has no floating post/chat action.
+        composeViewRef?.get()?.let(XPageSemantics::onTabChanged)
         applyChromeVisibility()
         fabRef?.get()?.invalidate()
     }
@@ -228,9 +256,9 @@ internal object XAdapter : TargetAdapter {
         updatePageChromeBlocking()
     }
 
-    internal fun onMediaGalleryChanged(visible: Boolean) {
-        if(mediaGalleryActive==visible) return
-        mediaGalleryActive=visible
+    internal fun onFullScreenMediaChanged(visible: Boolean) {
+        if(fullScreenMediaActive==visible) return
+        fullScreenMediaActive=visible
         updatePageChromeBlocking()
     }
     internal fun onSemanticReplyChanged(visible: Boolean) {
@@ -245,7 +273,7 @@ internal object XAdapter : TargetAdapter {
     }
 
     private fun updatePageChromeBlocking() {
-        val blocked=detailComponentActive || mediaGalleryActive || semanticReplyActive || composerPageActive || drawerActive
+        val blocked=detailComponentActive || fullScreenMediaActive || semanticReplyActive || composerPageActive || drawerActive
         if(detailActive!=blocked) GlassInstaller.setAdapterBlockingOverlayVisible(PACKAGE_NAME,blocked)
     }
 
@@ -258,9 +286,9 @@ internal object XAdapter : TargetAdapter {
     /** 宿主页面门控：详情页禁止导航 chrome（玻璃条渐隐）。 */
     override fun isBlockingOverlayVisible(): Boolean = detailActive
 
-    /** [XFloatingFab] 配置轮询转发：自动隐藏开关变化时立即重算显隐。 */
+    /** 底栏配置变更时同步发布键显隐。 */
     fun onConfigRefreshed(cfg: io.github.offlineglass.config.GlassConfig) {
-        val enabled = cfg.xAutoHideBar
+        val enabled = cfg.feedScrollCollapse
         if (autoHideEnabled == enabled) return
         android.util.Log.i("OfflineGlassX", "autoHide -> $enabled")
         autoHideEnabled = enabled

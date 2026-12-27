@@ -25,6 +25,7 @@ import io.github.offlineglass.hook.compat.XC_MethodHook
 import io.github.offlineglass.hook.compat.XposedHelpers
 import io.github.offlineglass.config.GlassConfig
 import io.github.offlineglass.hook.adapters.TargetAdapterRegistry
+import io.github.offlineglass.hook.adapters.AdapterBarLayout
 import io.github.offlineglass.hook.adapters.AdapterOwnedOverlay
 import io.github.offlineglass.hook.adapters.wechat.WeChatChatTransitionState
 import io.github.offlineglass.targets.TargetSpec
@@ -60,6 +61,27 @@ internal fun globalGlassBottomGapPx(view: View): Int {
         COOLAPK_REFERENCE_SCREEN_HEIGHT_PX).roundToInt().coerceAtLeast(1)
 }
 
+internal fun scaleBottomBarMarginPx(base: Int, percent: Float): Int =
+    if (percent == 100f) base else (base * (percent.coerceIn(50f, 200f) / 100f)).roundToInt()
+
+// The screen reference remains fixed for top bars, search fields and accessories.
+internal fun bottomBarMarginIncreasePx(view: View, config: GlassConfig): Int {
+    val reference = globalGlassBottomGapPx(view) * if (config.classicNavigation) 2 else 1
+    return scaleBottomBarMarginPx(reference, config.bottomBarMarginPercent) - reference
+}
+
+/** Apply the side slider to a full-width panel's own 100% geometry. */
+internal fun fullBottomBarAdjustedWidthPx(
+    baseline: Int, available: Int, density: Float, percent: Float, collapseProgress: Float = 0f,
+): Int {
+    if (percent == 100f || collapseProgress == 1f) return baseline
+    val combinedMargins = (available - baseline).coerceAtLeast(0)
+    val delta = (scaleBottomBarMarginPx(combinedMargins, percent) - combinedMargins)
+        .coerceAtMost((baseline - (128f * density).roundToInt()).coerceAtLeast(0))
+    val animated = (delta * (1f - collapseProgress)).roundToInt()
+    return baseline - (animated / 2) * 2
+}
+
 internal fun glassHostWidthPx(view: View, slots: Int, config: GlassConfig, density: Float): Int {
     val widthSlots = TargetAdapterRegistry.forPackage(view.context.packageName)
         ?.hostWidthSlotCount(slots, config) ?: slots
@@ -82,10 +104,10 @@ internal fun glassHostWidthPx(view: View, slots: Int, config: GlassConfig, densi
 }
 
 internal fun glassHostHeightPx(density: Float, config: GlassConfig, packageName: String = "", slots: Int = 5): Int {
-    // Same pixel contract as ManagerGlassBottomBar, regardless of app resource
-    // density, package or tab count. Width, bottom gap and top bars are separate.
+    val glasmio = config.glassmioEnabled && config.liquidGlassEnabled && !config.solidBarEnabled
+    val height = if (glasmio) config.glasmioBarHeight else config.barHeight
     return io.github.offlineglass.rendering.BottomBarIndicatorStyle.compactBarHeightPx(
-        config.barHeight.coerceIn(GlassConfig.MIN_BAR_HEIGHT, GlassConfig.MAX_BAR_HEIGHT), density,
+        height.coerceIn(GlassConfig.MIN_BAR_HEIGHT, GlassConfig.MAX_BAR_HEIGHT), density, glasmio,
     )
 }
 
@@ -134,7 +156,12 @@ internal fun symmetricGlassHostWidthPx(
     density: Float,
     config: GlassConfig,
     slots: Int,
+    compound: AdapterBarLayout? = null,
 ): Int {
+    if (compound != null && compound.actionIndex >= 0 && compound.actionSize > 0f &&
+        compound.navigationIndices.size in 3..4) {
+        return glassHostWidthPx(view, 5, config, density)
+    }
     val adapter = TargetAdapterRegistry.forPackage(view.context.packageName)
     val referenceSlots = adapter?.hostWidthSlotCount(slots, config) ?: slots
     if (referenceSlots != slots) {
@@ -155,6 +182,7 @@ internal fun symmetricGlassHostWidthPx(
             .toInt()
             .coerceAtLeast((count * config.tabWidth * density).toInt())
     }
+    if (adapter?.alwaysFullTabWidth == true) return fullWidth
     return adapter?.compactHostWidth(config, density, glassHostHeightPx(density, config), ::tabRowWidth)
         ?: tabRowWidth(slots)
 }
@@ -202,7 +230,9 @@ object GlassInstaller {
     internal fun hasActiveNavigationBinding(activity: Activity, source: ViewGroup? = null): Boolean {
         val host = activeHosts[activity]?.get() ?: return false
         val navigation = host.navigationSource ?: return false
-        return host.isAttachedToWindow && host.parent === activity.findViewById<View>(android.R.id.content) &&
+        val content = activity.findViewById<ViewGroup>(android.R.id.content) ?: return false
+        val hostContainer = TargetAdapterRegistry.forPackage(activity.packageName)?.navigationHostContainer(content) ?: content
+        return host.isAttachedToWindow && host.parent === hostContainer &&
             navigation.isAttachedToWindow && navigation.isShown && navigation.width > 0 && navigation.height > 0 &&
             navigation.rootView === activity.window.decorView && (source == null || navigation === source)
     }
@@ -428,6 +458,7 @@ object GlassInstaller {
         val parent = navigation.parent as? ViewGroup ?: return false
         TargetAdapterRegistry.forSpec(spec)?.suppressNativeBottomChrome(navigation)
         val content = activity.findViewById<ViewGroup>(android.R.id.content) ?: return false
+        val hostContainer = TargetAdapterRegistry.forSpec(spec)?.navigationHostContainer(content) ?: content
         if (navigation === content || navigation === activity.window.decorView) return false
         if (spec.key == "qq" && !isActiveQqNavigation(activity, navigation)) return false
 
@@ -590,7 +621,7 @@ object GlassInstaller {
             // is stable, preserving optical and gesture state across the swap.
             val existingHost = activeHosts[activity]?.get()
                 ?.takeIf {
-                    it.isAttachedToWindow && it.parent === content
+                    it.isAttachedToWindow && it.parent === hostContainer
                 }
             if (existingHost != null) {
                 existingHost.rebindNavigationSource(navigation, qqBottomChrome, config)
@@ -622,6 +653,8 @@ object GlassInstaller {
                 sliderEnabled = spec.key != "mi_file_manager" ||
                     resourceEntryName(navigation) != FILE_MANAGER_ACTION_BAR_ID,
                 // Only installed main bottom bars own cold-tab scheduling.
+                adjustsBottomBarMargins = !isFileManagerActionBar,
+                ownsNavigationEdge = !isFileManagerActionBar,
                 primaryNavigationHost = TargetAdapterRegistry.forSpec(spec)
                     ?.defersColdTapUntilMotionSettles == true,
             ).apply {
@@ -652,7 +685,9 @@ object GlassInstaller {
                     0
                 }
             val finalWidth = if (symmetricFloatingLayout) {
-                symmetricGlassHostWidthPx(content, density, config, visibleSlots)
+                val compound = TargetAdapterRegistry.forSpec(spec)
+                    ?.barLayout(config, hostWidth, hostHeight, density, slots)
+                symmetricGlassHostWidthPx(content, density, config, visibleSlots, compound)
             } else {
                 hostWidth
             }
@@ -668,11 +703,13 @@ object GlassInstaller {
                     // Pin the same pill but reposition it to spec: width, centred
                     // slot distribution and equal three-way margins.
                     FrameLayout.LayoutParams(
-                        symmetricGlassHostWidthPx(content, density, config, visibleSlots),
+                        createdHost.fitBottomBarWidth(content,
+                            symmetricGlassHostWidthPx(content, density, config, visibleSlots), visibleSlots),
                         hostHeight,
                     ).apply {
                         gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-                        bottomMargin = glassHostBottomMarginPx(content, config)
+                        bottomMargin = glassHostBottomMarginPx(content, config) +
+                            createdHost.bottomBarMarginIncrease(content)
                     }
                 } else {
                     FrameLayout.LayoutParams(hostWidth, hostHeight).apply {
@@ -680,16 +717,20 @@ object GlassInstaller {
                         leftMargin = pillRect.left
                         rightMargin = (content.width - pillRect.right).coerceAtLeast(0)
                         val nativeBottom = (content.height - pillRect.bottom).coerceAtLeast(0)
-                        bottomMargin = nativeBottom * if (config.classicNavigation) 2 else 1
+                        if (!isFileManagerActionBar) createdHost.nativeBottomBarGap = nativeBottom
+                        val base = nativeBottom * if (config.classicNavigation) 2 else 1
+                        bottomMargin = createdHost.adjustNativeBottomBarMargin(base)
                     }
                 }
             } else {
-                FrameLayout.LayoutParams(finalWidth, hostHeight).apply {
+                val compound = TargetAdapterRegistry.forSpec(spec)?.barLayout(config, finalWidth, hostHeight, density, slots)
+                val fittedWidth = createdHost.fitBottomBarWidth(content, finalWidth, visibleSlots, compound)
+                FrameLayout.LayoutParams(fittedWidth, hostHeight).apply {
                     gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-                    bottomMargin = desiredBottomMargin
+                    bottomMargin = desiredBottomMargin + createdHost.bottomBarMarginIncrease(content)
                 }
             }
-            content.addView(createdHost, hostParams)
+            hostContainer.addView(createdHost, hostParams)
             activeHosts[activity] = WeakReference(createdHost)
             if (spec.key == "mi_theme") {
                 // The install-time hide already ran; force the projection to

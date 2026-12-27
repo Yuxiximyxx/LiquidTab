@@ -23,6 +23,7 @@ import io.github.offlineglass.hook.adapters.AdapterNavigationFrame
 import io.github.offlineglass.hook.adapters.AppNavigationState
 import io.github.offlineglass.hook.adapters.AppVideoBackdrop
 import io.github.offlineglass.hook.adapters.localizeNavigationLabel
+import io.github.offlineglass.hook.navigation.FeedCollapsePage
 import kotlin.math.min
 import java.util.WeakHashMap
 
@@ -35,12 +36,6 @@ internal class YouTubeNavigationState(
     // Native pages use the live scene; decoder pages use videoSampler instead.
     override val allowsSoftwareBackdropCapture = false
     private var badgeRects: List<RectF?> = emptyList()
-    private var shortsPresenter: View? = null
-    private var shortsActive = false
-    private var lastShortsScan = 0L
-    private var shortsLastSeen = 0L
-    private var shortsRecycler: View? = null
-    private val recyclerClassCache = HashMap<String, Boolean>()
     private val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
 
     private val shortsLayout = YouTubeShortsLayout()
@@ -100,7 +95,6 @@ internal class YouTubeNavigationState(
         return false
     }
     private val splitSceneBranches = WeakHashMap<View, Boolean>()
-    private var outerRecordedShorts: Boolean? = null
 
     override fun logDiagnostic(message: String) = android.util.Log.i("YouTubeGlassDiag", message).let { }
 
@@ -119,6 +113,9 @@ internal class YouTubeNavigationState(
     }
 
     override fun isNavigationEntryAvailable(index: Int): Boolean = bindPivot()?.entry(index) != null
+
+    override fun feedCollapsePage(host: GlassHostLayout): FeedCollapsePage? =
+        if (bindPivot()?.selected() == 0 && canDrawNavigation()) HOME_COLLAPSE_PAGE else null
 
     override fun resolveSelectedIndex(source: ViewGroup?, slotCount: Int): Int =
         bindPivot(source)?.selected() ?: host.adapterSelectedIndex
@@ -151,7 +148,10 @@ internal class YouTubeNavigationState(
 
     override fun requestVideoBackdrop(host: View, pageAllowed: Boolean) {
         if (!host.hasWindowFocus() || host.windowVisibility != View.VISIBLE) { videoSampler.pause(); return }
-        videoSampler.request(this.host, pageAllowed && canDrawNavigation())
+        val shorts = this.host.adapterSelectedIndex == 1
+        val player = shortsLayout.player
+        videoSampler.request(this.host, pageAllowed && canDrawNavigation() && (!shorts || player != null),
+            if (shorts) player else null)
     }
 
     override fun videoBackdrop(): AppVideoBackdrop? = videoSampler.frame(host)
@@ -229,31 +229,40 @@ internal class YouTubeNavigationState(
     override fun hostChromeAlpha(host: View, selectedIndex: Int): Float =
         if (canDrawNavigation()) 1f else 0f
     override fun allowsHostTouch(): Boolean =
-        host.hasWindowFocus() && nativeBottomVisible() && !YouTubeDrawerPage.active(host.rootView)
+        host.hasWindowFocus() && navigationVisible() && !YouTubeDrawerPage.active(host.rootView)
 
     override fun draw(canvas: Canvas, frame: AdapterNavigationFrame) {
         if (!canDrawNavigation()) return
         val binding = bindPivot()
         val scale = frame.iconScale * frame.extraScale
         frame.enabledIndices.forEachIndexed { visual, index ->
-            val cx = 4f * frame.density + (visual + .5f) * frame.slotWidth
+            val cx = 4f * frame.density + (visual + .5f) * frame.artworkSlotWidth
             val cy = frame.height / 2f
-            val optical = tabsRenderer.opticalSelected ?: if (host.drawingNavigationForIndicatorOptics)
-                host.isNavigationSlotInsideIndicator(cx, cy) else null
-            val drawn = binding != null && tabsRenderer.drawSlot(canvas, binding,
-                index, cx, cy, scale, host.config, optical, frame.darkGlass,
-                frame.iconOnly, frame::localizeNavigationLabel)
-            if (!drawn) {
-                val iconY = if (frame.iconOnly) cy else cy - 8f * frame.density
-                drawFallbackGlyph(canvas, index, cx, iconY, 44f * frame.density * scale, frame.darkGlass)
-                if (!frame.iconOnly) {
-                    val paint = badgePaint.apply {
-                        color = if (frame.darkGlass) android.graphics.Color.WHITE else android.graphics.Color.BLACK
-                        style = Paint.Style.FILL; textAlign = Paint.Align.CENTER
-                        textSize = frame.textSize * frame.scaledDensity
+            frame.drawFeedArtwork(canvas, visual, index, cx) {
+                val caption = if (frame.iconOnly) 0f else frame.labelFraction(index)
+                val optical = if (frame.glasmio) host.drawingNavigationForIndicatorOptics
+                else tabsRenderer.opticalSelected ?: if (host.drawingNavigationForIndicatorOptics) {
+                    if (frame.feedCollapseActive) index == frame.selectedIndex
+                    else host.isNavigationSlotInsideIndicator(cx, cy)
+                } else null
+                // Glasmio clips a complete accent pass to its moving lens.
+                val tint = frame.accentColor.takeIf { frame.glasmio && optical == true && index != 2 && index != 4 }
+                val drawn = binding != null && tabsRenderer.drawSlot(canvas, binding,
+                    index, cx, cy, scale, host.config, optical, frame.darkGlass,
+                    frame.iconOnly, frame::localizeNavigationLabel, caption, tint)
+                if (!drawn) {
+                    val iconY = cy - 8f * frame.density * caption
+                    drawFallbackGlyph(canvas, index, cx, iconY, 44f * frame.density * scale, frame.darkGlass, tint)
+                    if (caption > 0f) {
+                        val paint = badgePaint.apply {
+                            color = if (frame.darkGlass) android.graphics.Color.WHITE else android.graphics.Color.BLACK
+                            style = Paint.Style.FILL; textAlign = Paint.Align.CENTER
+                            textSize = frame.textSize * frame.scaledDensity
+                            alpha = (255f * caption).toInt()
+                        }
+                        canvas.drawText(frame.localizeNavigationLabel(listOf("首页", "Shorts", "发布", "订阅", "我").getOrElse(index) { "" }),
+                            cx, cy + 19f * frame.density, paint)
                     }
-                    canvas.drawText(frame.localizeNavigationLabel(listOf("首页", "Shorts", "发布", "订阅", "我").getOrElse(index) { "" }),
-                        cx, cy + 19f * frame.density, paint)
                 }
             }
         }
@@ -273,8 +282,8 @@ internal class YouTubeNavigationState(
             index, centerX, host.height / 2f, scale, host.config, opticalState, dark,
             host.config.iconOnly || host.config.bottomBarIconOnly,
             { label ->
-                if (host.config.managerEnglishNavigationLabels)
-                    io.github.offlineglass.hook.adapters.NavigationLabelLocalization.toEnglish("youtube", label)
+                if (host.config.localizeNavigationLabels)
+                    io.github.offlineglass.hook.adapters.NavigationLabelLocalization.localize("youtube", label)
                 else label
             })
         if (!drawn) drawFallbackGlyph(canvas, index, centerX, host.height / 2f, boxSize, dark)
@@ -284,10 +293,9 @@ internal class YouTubeNavigationState(
     override fun drawAppBadgeOverlay(canvas: Canvas, host: View, contentScale: Float) {
         if (!canDrawNavigation()) return
         if (!isNavigationEntryAvailable(2)) return
-        val action = YouTubeAdapter.barLayout(this.host.config, host.width, host.height,
-            host.resources.displayMetrics.density, 5) ?: return
+        val action = this.host.animatedNavigationLayout()?.takeIf { it.actionIndex == 2 && it.actionSize > 0f } ?: return
         drawPublishGlyph(canvas, action.actionLeft + action.actionSize / 2f,
-            host.height / 2f, action.actionSize, false)
+            action.actionCenterY(host.height.toFloat()), action.actionSize, false)
     }
 
     private fun drawPublishGlyph(canvas: Canvas, cx: Float, cy: Float, box: Float, dark: Boolean) {
@@ -302,10 +310,10 @@ internal class YouTubeNavigationState(
         canvas.drawLine(cx, cy - arm, cx, cy + arm, paint)
     }
 
-    private fun drawFallbackGlyph(canvas: Canvas, index: Int, cx: Float, cy: Float, box: Float, dark: Boolean) {
+    private fun drawFallbackGlyph(canvas: Canvas, index: Int, cx: Float, cy: Float, box: Float, dark: Boolean, tint: Int? = null) {
         val size = (box * .28f).coerceAtLeast(9f)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = if (dark) android.graphics.Color.WHITE else android.graphics.Color.BLACK
+            color = tint ?: if (dark) android.graphics.Color.WHITE else android.graphics.Color.BLACK
             style = Paint.Style.STROKE; strokeWidth = (box * .055f).coerceAtLeast(1.6f)
             strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND
         }
@@ -374,7 +382,14 @@ internal class YouTubeNavigationState(
         host: View, source: ViewGroup?, selected: () -> Int, enabled: Boolean,
         density: Float, barHeightPx: Int, surfaceColor: () -> Int,
     ) {
-        shortsLayout.update(this.host, enabled && isShortsActive(), shortsRecycler)
+        val previousPlayer = shortsLayout.player
+        shortsLayout.update(this.host, enabled && this.host.adapterSelectedIndex == 1)
+        if (previousPlayer !== shortsLayout.player) {
+            videoSampler.invalidatePage()
+            surfaceDirty = true
+            this.host.clearLiveBackdropForAdapter()
+            this.host.postInvalidateOnAnimation()
+        }
     }
 
     private val nativeBottomBounds = Rect()
@@ -385,9 +400,31 @@ internal class YouTubeNavigationState(
         return source.isAttachedToWindow && bindPivot(source)?.hasVisibleCell(nativeBottomBounds) == true
     }
 
-    // Source alpha is deliberately suppressed by the host. Follow native
-    // visibility and clipping without using that projection alpha as a signal.
-    override fun hostPageAllowsNavigation(host: GlassHostLayout, root: View?): Boolean = nativeBottomVisible()
+    private var watchPanel: View? = null
+    private var nextWatchProbeAt = 0L
+
+    private fun expandedWatchPageVisible(root: View): Boolean {
+        val now = SystemClock.uptimeMillis()
+        if (now >= nextWatchProbeAt || watchPanel?.isAttachedToWindow == false) {
+            val id = root.resources.getIdentifier("watch_panel", "id", host.context.packageName)
+            watchPanel = if (id != 0) root.findViewById(id) else null
+            nextWatchProbeAt = now + 100L
+        }
+        val panel = watchPanel ?: return false
+        return panel.isShown && panel.getGlobalVisibleRect(nativeBottomBounds) &&
+            nativeBottomBounds.height() > root.height / 3
+    }
+
+    override fun retainNavigationWhenNativeRowHidden(selectedIndex: Int): Boolean =
+        host.config.feedScrollCollapse && selectedIndex == 0 && feedCollapsePage(host) != null &&
+            !expandedWatchPageVisible(host.rootView)
+
+    // Native visibility still owns pages outside the home-feed collapse scene.
+    private fun navigationVisible(): Boolean =
+        canDrawNavigation() && (nativeBottomVisible() ||
+            retainNavigationWhenNativeRowHidden(host.adapterSelectedIndex))
+
+    override fun hostPageAllowsNavigation(host: GlassHostLayout, root: View?): Boolean = navigationVisible()
     override fun forceNavigationBarImmersed(host: GlassHostLayout): Boolean? =
         if (YouTubeSearchPage.active(host.rootView)) false else null
 
@@ -491,7 +528,7 @@ internal class YouTubeNavigationState(
         val sourceWidth = bitmap.width.toFloat()
         val sourceHeight = bitmap.height.toFloat()
         val nativeSlotWidth = sourceWidth / frame.slotCount.coerceAtLeast(1)
-        val slotWidth = frame.slotWidth
+        val slotWidth = frame.artworkSlotWidth
         val pad = 4f * frame.density
         for ((visualIndex, index) in frame.enabledIndices.withIndex()) {
             val badge = badgeRects.getOrNull(index) ?: continue
@@ -503,14 +540,15 @@ internal class YouTubeNavigationState(
             val left = pad + visualIndex * slotWidth
             val right = left + slotWidth
             val centerX = (left + right) / 2f
-            canvas.save()
+            val savedSlot = frame.beginFeedArtwork(canvas, visualIndex, index, centerX)
+            if (savedSlot < 0) continue
             canvas.clipRect(left, 0f, right, frame.height.toFloat())
             canvas.scale(frame.extraScale, frame.extraScale, centerX, frame.height / 2f)
             canvas.translate(dx, dy)
             canvas.scale(scale, scale)
             val src = Rect(badge.left.toInt(), badge.top.toInt(), badge.right.toInt(), badge.bottom.toInt())
             canvas.drawBitmap(bitmap, src, badge, badgePaint)
-            canvas.restore()
+            canvas.restoreToCount(savedSlot)
         }
     }
 
@@ -531,138 +569,15 @@ internal class YouTubeNavigationState(
         videoSampler.dispose()
         resetShortsState()
         badgeRects = emptyList()
-        recyclerClassCache.clear()
         splitSceneBranches.clear()
     }
 
-    private fun pivotBarSelectsShorts(): Boolean? {
-        return bindPivot()?.selected()?.let { it == 1 }
-    }
-
-    private fun isShortsActive(): Boolean {
-        val now = SystemClock.uptimeMillis()
-        // The committed tab is authoritative even if the retained native row
-        // is hidden and an old ReelRecyclerView still reports isShown.
-        if (host.adapterSelectedIndex != 1) {
-            if (shortsActive) {
-                XposedBridge.log("[OfflineGlass][YTBar] shorts EXIT pivot t=$now")
-                leaveShorts()
-            }
-            return false
-        }
-        val reel = shortsRecycler
-        if (reel != null && reel.isAttachedToWindow && reel.isShown && reel.width > 0) {
-            shortsLastSeen = now
-            return true
-        }
-        if (now - lastShortsScan < SHORTS_SCAN_INTERVAL_MS) {
-            return now - shortsLastSeen < SHORTS_EXIT_GRACE_MS
-        }
-        lastShortsScan = now
-        val root = host.rootView as? ViewGroup
-        val presenter = root?.let(::findShortsProgressPresenter)
-        shortsPresenter = presenter
-        val foundReel = root?.let(::findShortsRecyclerView)
-        val present = foundReel != null || (presenter != null && presenter.isShown && presenter.width > 0)
-        if (present) {
-            shortsLastSeen = now
-            shortsActive = true
-            if (foundReel != null) {
-                shortsRecycler = foundReel
-            }
-            return true
-        }
-        if (now - shortsLastSeen < SHORTS_EXIT_GRACE_MS) return true
-        if (shortsActive) {
-            XposedBridge.log("[OfflineGlass][YTBar] shorts EXIT t=$now")
-            leaveShorts()
-        }
-        return false
-    }
-
-    private fun leaveShorts() {
-        shortsActive = false
-        shortsRecycler = null
-        shortsPresenter = null
-        shortsLastSeen = 0L
-        lastShortsScan = 0L
-        videoSampler.dispose()
-        shortsLayout.restore()
-        outerRecordedShorts = null
-        // Clear the old scene signature so Home/subscriptions record their
-        // own live scene on this traversal; software capture stays forbidden.
-        host.clearLiveBackdropForAdapter()
-        host.postInvalidateOnAnimation()
-    }
-
-    private fun isRecyclerView(view: View): Boolean {
-        val concrete = view.javaClass.name
-        recyclerClassCache[concrete]?.let { return it }
-        var result = false
-        var cls: Class<*>? = view.javaClass.superclass
-        var hops = 0
-        while (cls != null && hops < 8) {
-            if (cls.name.contains("RecyclerView", ignoreCase = true) ||
-                cls.methods.any { it.name == "addOnScrollListener" && it.parameterTypes.size == 1 }
-            ) {
-                result = true
-                break
-            }
-            cls = cls.superclass
-            hops++
-        }
-        recyclerClassCache[concrete] = result
-        return result
-    }
-
-    private fun findShortsRecyclerView(root: ViewGroup): View? {
-        var best: View? = null
-        var bestHeight = 0
-        val presenterReady = shortsPresenter?.isShown == true
-        val rootWidth = root.width
-        val rootHeight = root.height
-        val stack = ArrayDeque<Pair<View, Int>>()
-        stack += root to 0
-        while (stack.isNotEmpty()) {
-            val (view, depth) = stack.removeLast()
-            if (view !== host && view.width > 0 && view.height > 0 && view.isShown) {
-                if (view.javaClass.name.contains("ReelRecyclerView")) return view
-                if (presenterReady && view.width >= rootWidth * 0.75f && view.height >= rootHeight * 0.5f &&
-                    isRecyclerView(view) && view.height > bestHeight
-                ) {
-                    bestHeight = view.height
-                    best = view
-                }
-            }
-            if (view is ViewGroup && depth < 24) {
-                for (index in 0 until view.childCount) stack += view.getChildAt(index) to depth + 1
-            }
-        }
-        return best
-    }
-
-    private fun findShortsProgressPresenter(root: ViewGroup): View? {
-        val stack = ArrayDeque<Pair<View, Int>>()
-        stack += root to 0
-        while (stack.isNotEmpty()) {
-            val (view, depth) = stack.removeLast()
-            if (view !== host && view.width > 0 && view.javaClass.name.endsWith(SHORTS_PROGRESS_CLASS)) return view
-            if (view is ViewGroup && depth < 40) {
-                for (index in 0 until view.childCount) stack += view.getChildAt(index) to depth + 1
-            }
-        }
-        return null
-    }
-
     private fun resetShortsState() {
-        shortsActive = false
-        shortsRecycler = null
-        shortsPresenter = null
+        watchPanel = null
+        nextWatchProbeAt = 0L
     }
 
     private companion object {
-        const val SHORTS_SCAN_INTERVAL_MS = 96L
-        const val SHORTS_EXIT_GRACE_MS = 800L
-        const val SHORTS_PROGRESS_CLASS = "ShortsPlayerProgressPresenter"
+        val HOME_COLLAPSE_PAGE = FeedCollapsePage(0)
     }
 }

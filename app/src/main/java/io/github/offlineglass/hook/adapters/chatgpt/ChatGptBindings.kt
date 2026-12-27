@@ -22,6 +22,7 @@ internal object ChatGptBindings {
     private data class Discovery(
         val handles: Map<Capability, Result<Handles>>,
         val cacheError: Throwable?,
+        val fromCache: Boolean,
     )
 
     private val handles = Handles()
@@ -33,7 +34,7 @@ internal object ChatGptBindings {
         private set
     private var started = false
     private var finished = false
-    private const val SCHEMA = "chatgpt-semantic-contract-7"
+    private const val SCHEMA = "chatgpt-semantic-contract-14"
 
     fun ensure(activity: Activity): Boolean {
         if (ready) return true
@@ -54,7 +55,7 @@ internal object ChatGptBindings {
                 val cached = runCatching { cache.openRead().use { input -> Properties().apply { load(input) } } }.getOrNull()
                 if (cached?.getProperty("identity") == identity) {
                     val resolved = resolve(cached, loader)
-                    if (resolved.getValue(Capability.GLASS).isSuccess) return@runCatching Discovery(resolved, null)
+                    if (resolved.getValue(Capability.GLASS).isSuccess) return@runCatching Discovery(resolved, null, true)
                 }
                 val properties = ChatGptNativeContract.inspect(apks.toTypedArray()).apply { setProperty("identity", identity) }
                 val resolved = resolve(properties, loader)
@@ -68,7 +69,7 @@ internal object ChatGptBindings {
                         throw error
                     }
                 }.exceptionOrNull() else null
-                Discovery(resolved, cacheError)
+                Discovery(resolved, cacheError, false)
             }
             main.post {
                 finished = true
@@ -91,17 +92,35 @@ internal object ChatGptBindings {
                             ChatGptComposeBackground.installNativeShadow()
                         }
                         ChatGptDiagnostics.report(app, "nativeShadow", native.exceptionOrNull()?.toString() ?: "verified")
+                        val fade = discovery.handles.getValue(Capability.COMPOSER_FADE).mapCatching {
+                            require(it.fields.getValue("fade.brush").type.isAssignableFrom(it.types.getValue("fade.gradient")))
+                            publish(it)
+                        }
+                        ChatGptDiagnostics.report(app,"composerFadeContract",fade.exceptionOrNull()?.toString() ?: "verified")
+                        val border = discovery.handles.getValue(Capability.CONTROL_BORDER).mapCatching {
+                            publish(it)
+                            ChatGptComposeBackground.installBorder()
+                        }
+                        ChatGptDiagnostics.report(app,"border",border.exceptionOrNull()?.toString() ?: "verified")
                         val gradient = discovery.handles.getValue(Capability.SEARCH_GRADIENT).mapCatching {
                             publish(it)
                             ChatGptDockMasks.install(ChatGptDockMasks.Kind.ELEVATED, "searchGradient.draw")
                         }
                         ChatGptDiagnostics.report(app, "searchGradientContract", gradient.exceptionOrNull()?.toString() ?: "verified")
+                        discovery.handles.getValue(Capability.INSET_FADE).onSuccess { publish(it) }
+                        discovery.handles.getValue(Capability.TAB_FADE).onSuccess { publish(it) }
                         val scaffold = discovery.handles.getValue(Capability.SCAFFOLD_GRADIENT).mapCatching {
                             publish(it)
                             ChatGptDockMasks.install(ChatGptDockMasks.Kind.SCAFFOLD, "scaffoldGradient.draw")
                         }
                         ChatGptDiagnostics.report(app, "scaffoldGradientContract", scaffold.exceptionOrNull()?.toString() ?: "verified")
-                        ChatGptDiagnostics.report(app, "contract", "verified glass; methods=${handles.methods.size}; fields=${handles.fields.size}")
+                        val semantics = discovery.handles.getValue(Capability.SEMANTICS_CHANGES).mapCatching {
+                            publish(it)
+                            ChatGptComposerGlass.installSemanticsChanges()
+                        }
+                        ChatGptDiagnostics.report(app, "semanticsChanges", semantics.exceptionOrNull()?.toString() ?: "verified")
+                        val origin = if (discovery.fromCache) "cached" else "compact APK scan"
+                        ChatGptDiagnostics.report(app, "contract", "verified glass; origin=$origin; methods=${handles.methods.size}; fields=${handles.fields.size}")
                         activities.filterNot { it.isDestroyed || it.isFinishing }.forEach(ChatGptComposerGlass::scan)
                     }
                 }.onFailure { ChatGptDiagnostics.report(app, "contractFailure", it.toString()) }
@@ -165,6 +184,7 @@ internal object ChatGptBindings {
     }
     fun method(role:String)=handles.methods.getValue(role)
     fun field(role:String)=handles.fields.getValue(role)
+    fun optionalType(role:String)=handles.types[role]
     fun type(role:String)=handles.types.getValue(role)
     fun read(role:String,target:Any):Any?=field(role).get(target)
     fun call(role:String,target:Any?,vararg args:Any?):Any?=method(role).invoke(target,*args)

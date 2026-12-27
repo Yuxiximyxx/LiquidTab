@@ -20,6 +20,7 @@ import io.github.offlineglass.targets.TargetSpec
 /** Tieba-only native chrome and feed prompt hooks. */
 internal object TiebaAdapter : TargetAdapter {
     override val key = "tieba"
+    override val glasmioTabLabels get() = targetSpec.entryLabels
     const val TAB_ICON_SCALE = 1.15f
     override val sourceIconScale = TAB_ICON_SCALE
     override val sourceTextTranslationDp = -0.75f
@@ -35,6 +36,8 @@ internal object TiebaAdapter : TargetAdapter {
     override val foregroundMaskInsetDp = 0f
     override val suppressPlatformElevation = true
     override val ownsNavigationSnapshotCapturePolicy = true
+    override val stagedNavigationSnapshot = true
+    override val supportsScheduledNavigationSnapshotRefresh = true
     override fun barLayout(config: GlassConfig, width: Int, height: Int, density: Float, slots: Int): AdapterBarLayout? {
         val gap = 12f * density
         if (!config.detachedPublish || !config.isTiebaPublishVisible() || slots != 5 ||
