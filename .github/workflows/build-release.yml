@@ -36,7 +36,29 @@ jobs:
           ls -lh "$RUNNER_TEMP/liquidtab-release.keystore"
 
       - name: Provide py launcher alias (upstream build script)
-        run: sudo ln -sf "$(which python3)" /usr/local/bin/py && py --version
+        run: |
+          printf '#!/bin/sh\n[ "$1" = "-3" ] && shift\nexec python3 "$@"\n' | sudo tee /usr/local/bin/py > /dev/null
+          sudo chmod +x /usr/local/bin/py && py --version
+
+      - name: Set up Flutter (impellerc shader tools)
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+
+      - name: Prepare shader tools and NDK
+        run: |
+          SDKMANAGER=$(ls "$ANDROID_HOME"/cmdline-tools/*/bin/sdkmanager | head -1)
+          yes | "$SDKMANAGER" "ndk;27.2.12479018" 2>&1 | tail -2
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.2.12479018" >> "$GITHUB_ENV"
+          FLUTTER_BIN=$(dirname "$(which flutter)")
+          echo "flutter bin: $FLUTTER_BIN"
+          find "$FLUTTER_BIN/cache/artifacts" -maxdepth 4 -name "impellerc*" -o -maxdepth 4 -name "shader_lib" -type d | head
+          TOOLS="$RUNNER_TEMP/shader_tools"; mkdir -p "$TOOLS"
+          IMP=$(find "$FLUTTER_BIN/cache/artifacts" -name impellerc -type f | head -1)
+          LIB=$(find "$FLUTTER_BIN/cache/artifacts" -name shader_lib -type d | head -1)
+          echo "impellerc=$IMP shader_lib=$LIB"
+          ln -sf "$IMP" "$TOOLS/impellerc"; ln -sfn "$LIB" "$TOOLS/shader_lib"
+          echo "FLUTTER_SHADER_TOOLS=$TOOLS" >> "$GITHUB_ENV"
 
       - name: Build release (unsigned)
         run: |

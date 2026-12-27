@@ -28,7 +28,7 @@ source.write_text(text, encoding="utf-8")
 stage = output / "kyant-folder-scene.iplr"
 prefix = "home_" + hashlib.sha256(text.encode()).hexdigest()[:16] + "_"
 subprocess.run(
-    [str(tools / "impellerc.exe"), "--runtime-stage-vulkan", "--runtime-stage-gles", "--iplr",
+    [str(tools / ("impellerc.exe" if os.name == "nt" else "impellerc")), "--runtime-stage-vulkan", "--runtime-stage-gles", "--iplr",
      "--entry-point-prefix=" + prefix, "--input=" + str(source), "--sl=" + str(stage),
      "--spirv=" + str(output / "kyant-folder-scene.spv"), "--include=" + str(tools / "shader_lib")],
     check=True,
