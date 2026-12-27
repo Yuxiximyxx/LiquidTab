@@ -35,6 +35,9 @@ jobs:
           echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/liquidtab-release.keystore"
           ls -lh "$RUNNER_TEMP/liquidtab-release.keystore"
 
+      - name: Provide py launcher alias (upstream build script)
+        run: sudo ln -sf "$(which python3)" /usr/local/bin/py && py --version
+
       - name: Build release (unsigned)
         run: |
           sed -i 's/\r$//' ./gradlew
