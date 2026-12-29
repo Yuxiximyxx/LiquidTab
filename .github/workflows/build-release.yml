@@ -79,9 +79,9 @@ jobs:
           "$SDK/zipalign" -p -f 4 "$SRC" dist/aligned.apk
           "$SDK/apksigner" sign --ks "$RUNNER_TEMP/liquidtab-release.keystore" \
             --ks-pass env:STORE_PASSWORD --ks-key-alias "$KEY_ALIAS" --key-pass env:KEY_PASSWORD \
-            --out dist/LiquidTab-3.1-honor1-release.apk dist/aligned.apk
+            --out dist/LiquidTab-3.1.0-release.apk dist/aligned.apk
           rm dist/aligned.apk
-          "$SDK/apksigner" verify --print-certs dist/LiquidTab-3.1-honor1-release.apk
+          "$SDK/apksigner" verify --print-certs dist/LiquidTab-3.1.0-release.apk
           ls -lh dist
 
       - name: Upload artifact
@@ -94,17 +94,22 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v3.1-honor1
-          name: v3.1-honor1
+          tag_name: v3.1.0
+          name: v3.1.0
           body: |
-            ## LiquidTab v3.1-honor1（试版）
+            ## LiquidTab v3.1.0（正式版）
 
-            versionName 3.1-honor1 / versionCode 31001。试版：
-            底栏接入荣耀流光通透原生玻璃（honor-glass-sdk，
-            LXgssy/honor-glass-sdk），默认开启，设置「材质」
-            里可关；仅荣耀 MagicOS 11 生效，加载失败自动
-            回落原材质。掌盟主条与发布钮保持断开，关闭
-            荣耀玻璃即恢复透明条身定案；小黑盒逻辑未动。
+            versionName 3.1.0 / versionCode 31100。
+            - 底栏与全部悬浮件接入荣耀流光通透原生玻璃
+              （honor-glass-sdk），默认开启，设置「材质」可关；
+              仅荣耀 MagicOS 11 生效，失败自动回落原材质。
+            - 掌盟底栏后背景透明、发布钮同玻璃材质，
+              主条与发布钮保持断开；小黑盒逻辑未动。
+            - 新增 QQ（com.tencent.mobileqq）底栏适配
+              （定位移植自 AieXile/WeChat_LiquidGlass，MIT）：
+              请在 LSPosed 勾选 QQ 作用域并强停 QQ 后生效。
+            - 删除 HyperOS 专属功能（通控中心/负一屏/小米桌面
+              及小米应用适配），对应作用域已移除。
+            - 模块界面按软件标准布局规范整改，底栏形态不变。
             证书与 fork 历史版本相同，可覆盖 fork 旧版。
-            未经真机验证，真机验通后合并 main 转正式版 3.1。
           files: dist/*.apk
