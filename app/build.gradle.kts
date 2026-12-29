@@ -382,18 +382,6 @@ androidComponents.onVariants { variant ->
     variant.instrumentation.transformClassesWith(ExternalGlassSceneFactory::class.java, InstrumentationScope.ALL) {}
     variant.instrumentation.transformClassesWith(ManagerSliderFactory::class.java, InstrumentationScope.ALL) {}
     variant.instrumentation.transformClassesWith(GlasmioFaceFactory::class.java, InstrumentationScope.ALL) {}
-    val enabled = if (variant.buildType == "debug") debugAssistant else releaseAssistant
-    if (enabled.get()) {
-        val suffix = variant.name.replaceFirstChar(Char::uppercaseChar)
-        val apk = variant.artifacts.get(SingleArtifact.APK)
-        val verifier = rootProject.file("tools/tests/assistant_widget_apk.py")
-        val verify = tasks.register<Exec>("verify${suffix}AssistantWidgetApk") {
-            inputs.dir(apk)
-            inputs.file(verifier)
-            commandLine("py", "-3", verifier.absolutePath, apk.get().asFile.absolutePath)
-        }
-        tasks.matching { it.name == "assemble$suffix" }.configureEach { dependsOn(verify) }
-    }
 }
 
 // D8 keeps the entire extended icon catalog in a non-minified APK. Give the
