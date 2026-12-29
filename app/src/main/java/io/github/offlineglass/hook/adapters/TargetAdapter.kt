@@ -23,6 +23,7 @@ import io.github.offlineglass.hook.adapters.pdd.PddAdapter
 import io.github.offlineglass.hook.adapters.taobao.TaobaoAdapter
 import io.github.offlineglass.hook.adapters.tieba.TiebaAdapter
 import io.github.offlineglass.hook.adapters.wechat.WeChatAdapter
+import io.github.offlineglass.hook.adapters.qq.QqAdapter
 import io.github.offlineglass.hook.adapters.weibo.WeiboAdapter
 import io.github.offlineglass.hook.adapters.youtube.YouTubeAdapter
 import io.github.offlineglass.hook.adapters.xianyu.XianyuAdapter
@@ -807,6 +808,7 @@ internal object TargetAdapterRegistry {
         MeituanMainAdapter,
         TiebaAdapter,
         WeChatAdapter,
+        QqAdapter,
         io.github.offlineglass.hook.adapters.weread.WeReadAdapter,
         io.github.offlineglass.hook.adapters.fanqie.FanqieAdapter,
         WeiboAdapter,

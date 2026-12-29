@@ -47,6 +47,9 @@ internal object NavigationLabelLocalization {
             "微信" to "Chats", "聊天" to "Chats", "通讯录" to "Contacts", "联系人" to "Contacts",
             "发现" to "Discover", "探索" to "Discover", "我" to "Me", "个人" to "Me",
         ),
+        "qq" to mapOf(
+            "消息" to "Messages", "联系人" to "Contacts", "动态" to "Feed",
+        ),
         "huawei_health" to mapOf("首页" to "Health", "运动" to "Exercise", "健康" to "Health", "我的" to "Me"),
         "instagram" to mapOf(
             "首页" to "Home", "Reels" to "Reels", "消息" to "Messages", "私信" to "Messages",

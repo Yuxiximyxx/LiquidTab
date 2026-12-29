@@ -30,6 +30,7 @@ internal object TargetSpecRegistry {
         io.github.offlineglass.hook.adapters.youtube.targetSpec,
         io.github.offlineglass.hook.adapters.weibo.targetSpec,
         io.github.offlineglass.hook.adapters.wechat.targetSpec,
+        io.github.offlineglass.hook.adapters.qq.targetSpec,
         io.github.offlineglass.hook.adapters.weread.targetSpec,
         io.github.offlineglass.hook.adapters.fanqie.targetSpec,
         io.github.offlineglass.hook.adapters.system_picker.targetSpec,
