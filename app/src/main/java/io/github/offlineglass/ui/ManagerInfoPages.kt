@@ -18,8 +18,6 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import io.github.offlineglass.R
 
-internal const val AUTHOR_COOLAPK_URL = "https://www.coolapk.com/u/24915298"
-
 // KernelSU HomeMiuix status palette; used only for the manager home card.
 internal val ManagerStatusIconGreen = Color(0xFF36D167)
 

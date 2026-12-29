@@ -1,7 +1,6 @@
 package io.github.offlineglass.ui
 
 import android.app.Activity
-import android.content.res.Configuration
 import android.view.WindowInsetsController
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -15,7 +14,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import io.github.offlineglass.config.ColorMode
 import io.github.offlineglass.config.ManagerSettings
 import io.github.offlineglass.config.UiMode
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
@@ -26,12 +24,7 @@ import top.yukonga.miuix.kmp.theme.ThemeController
 @Composable
 fun OfflineGlassTheme(settings: ManagerSettings, content: @Composable () -> Unit) {
     val context = LocalContext.current
-    val systemDark = isSystemInDarkTheme()
-    val dark = when (settings.colorMode) {
-        ColorMode.SYSTEM -> systemDark
-        ColorMode.LIGHT -> false
-        ColorMode.DARK -> true
-    }
+    val dark = isSystemInDarkTheme()
 
     LaunchedEffect(dark) {
         val controller = (context as? Activity)?.window?.insetsController ?: return@LaunchedEffect
@@ -57,11 +50,7 @@ fun OfflineGlassTheme(settings: ManagerSettings, content: @Composable () -> Unit
         }
 
         UiMode.MIUIX -> {
-            val mode = when (settings.colorMode) {
-                ColorMode.SYSTEM -> if (settings.dynamicColor) ColorSchemeMode.MonetSystem else ColorSchemeMode.System
-                ColorMode.LIGHT -> if (settings.dynamicColor) ColorSchemeMode.MonetLight else ColorSchemeMode.Light
-                ColorMode.DARK -> if (settings.dynamicColor) ColorSchemeMode.MonetDark else ColorSchemeMode.Dark
-            }
+            val mode = if (settings.dynamicColor) ColorSchemeMode.MonetSystem else ColorSchemeMode.System
             val controller = ThemeController(mode, isDark = dark)
             MiuixTheme(controller = controller, content = content)
         }

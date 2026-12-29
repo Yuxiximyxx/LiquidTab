@@ -5,11 +5,14 @@
 package io.github.offlineglass.ui
 
 
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
 import io.github.neoruaa.glasmio.core.GlasmioTheme
 import io.github.neoruaa.glasmio.glass.render.Backdrop
 import io.github.neoruaa.glasmio.ui.GlasmioAlertButtonRole
@@ -102,13 +105,16 @@ internal fun ManagerGlassDialog(backdrop: Backdrop, request: ManagerAlert?, onMo
     if (request != null) SideEffect { previous[0] = request }
     val mounted by rememberUpdatedState(onMounted)
     val accessibility = managerText(alert.accessibilityTitle)
+    val maxHeightDp = (LocalConfiguration.current.screenHeightDp * 0.75f).dp
     GlasmioTheme(isDark = LocalIosDark.current) {
         GlasmioAlertDialog(
             visible = request != null,
             onDismissRequest = alert.onDismiss,
             title = managerText(alert.title),
             message = managerText(alert.body),
-            modifier = Modifier.semantics { paneTitle = accessibility },
+            modifier = Modifier
+                .heightIn(max = maxHeightDp)
+                .semantics { paneTitle = accessibility },
             backdrop = backdrop,
             buttons = listOf(
                 GlasmioAlertButtonSpec(managerText(alert.cancelLabel), alert.onDismiss, GlasmioAlertButtonRole.Cancel),

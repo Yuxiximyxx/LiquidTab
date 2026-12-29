@@ -11,9 +11,6 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-val releaseAssistant = providers.provider { true }
-val debugAssistant = releaseAssistant
-val releaseIncludesSystemUi = true
 val scopeTemplate = layout.projectDirectory.file("xposed-scope.list")
 val scopeTasks = listOf("debug", "release").map { variant ->
     val output = layout.buildDirectory.dir("generated/liquidtabScope/$variant")
@@ -43,12 +40,12 @@ android {
         applicationId = "io.github.offlineglass"
         minSdk = 35
         targetSdk = 37
-        versionCode = 30201
-        versionName = "3.0.2"
+        versionCode = 31001
+        versionName = "3.1-honor1"
         buildConfigField("Boolean", "BETA_BUILD", "false")
-        buildConfigField("boolean", "INCLUDE_SYSTEM_UI", "true")
+        buildConfigField("boolean", "INCLUDE_SYSTEM_UI", "false")
         buildConfigField("boolean", "DEBUG_FUSION_TWO_ROWS", "false")
-        buildConfigField("boolean", "INCLUDE_ASSISTANT", releaseAssistant.get().toString())
+        buildConfigField("boolean", "INCLUDE_ASSISTANT", "false")
 
         vectorDrawables.useSupportLibrary = true
     }
@@ -78,34 +75,24 @@ android {
 
     buildTypes {
         debug {
-            buildConfigField("boolean", "DEBUG_FUSION_TWO_ROWS",
-                (providers.gradleProperty("liquidtabDebugFusionTwoRows").orNull?.toBooleanStrict() ?: true).toString())
-            buildConfigField("boolean", "INCLUDE_ASSISTANT", debugAssistant.get().toString())
+            buildConfigField("boolean", "DEBUG_FUSION_TWO_ROWS", "false")
+            buildConfigField("boolean", "INCLUDE_ASSISTANT", "false")
             applicationIdSuffix = ""
             isMinifyEnabled = false
         }
         release {
-            buildConfigField("boolean", "INCLUDE_SYSTEM_UI", releaseIncludesSystemUi.toString())
+            buildConfigField("boolean", "INCLUDE_SYSTEM_UI", "false")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
-                "proguard-systemui.pro",
             )
         }
     }
 }
 
-val homeNativeSource = file("src/main/java/io/github/offlineglass/hook/adapters/mi_home/native")
-val buildHomeLspNative by tasks.registering(Exec::class) {
-    workingDir(rootProject.projectDir)
-    commandLine("py", File(homeNativeSource, "inprocess/build.py").absolutePath)
-    inputs.dir(homeNativeSource)
-    outputs.dir(file("src/main/assets/mi_home_inprocess"))
-    outputs.dir(file("src/main/jniLibs/arm64-v8a"))
-}
-tasks.named("preBuild").configure { dependsOn(buildHomeLspNative, scopeTasks) }
+tasks.named("preBuild").configure { dependsOn(scopeTasks) }
 
 // Glasmio 0.1.6 has no public face-fill override for Navigation buttons.
 // Adapt the regular face color and dark backing before the renderer caches its recipe.
@@ -501,6 +488,8 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
     // Canonical smoothed-corner geometry shared by View/Canvas and Compose.
     implementation("androidx.graphics:graphics-shapes:1.1.0")
+    // Required by vendored Honor transparency DEX (SpringAnimation / SpringForce).
+    implementation("androidx.dynamicanimation:dynamicanimation:1.0.0")
 
     // Navigation 3 owns the secondary-page back stack and predictive-back transition.
     implementation("androidx.navigation3:navigation3-runtime:1.1.4")

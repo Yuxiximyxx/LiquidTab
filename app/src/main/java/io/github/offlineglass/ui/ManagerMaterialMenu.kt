@@ -12,8 +12,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CornerSize
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
@@ -65,7 +70,33 @@ internal val LocalOpenManagerPopupMenu = staticCompositionLocalOf<(ManagerPopupM
 @Composable
 internal fun managerMaterialShape(): BottomBarSquircleShape {
     val smoothing = LocalIosSmoothing.current
-    return remember(smoothing) { BottomBarSquircleShape(CornerSize(22.dp), smoothing) }
+    return remember(smoothing) { BottomBarSquircleShape(CornerSize(16.dp), smoothing) }
+}
+
+internal const val HONOR_GLASS_TITLE = "荣耀流光通透（原生玻璃）"
+internal const val HONOR_GLASS_SUMMARY = "仅荣耀 MagicOS 11 可用，加载失败自动回落原材质。"
+
+@Composable
+internal fun ManagerHonorGlassSwitchRow(
+    settings: ManagerSettings,
+    actions: UiActions,
+    materialStyle: Boolean = false,
+) {
+    if (materialStyle) {
+        MaterialSwitchRow(
+            title = HONOR_GLASS_TITLE,
+            summary = HONOR_GLASS_SUMMARY,
+            checked = settings.honorGlassEnabled,
+            onChecked = actions.setHonorGlassEnabled,
+        )
+    } else {
+        ManagerStyleSwitchPreference(
+            title = HONOR_GLASS_TITLE,
+            summary = HONOR_GLASS_SUMMARY,
+            checked = settings.honorGlassEnabled,
+            onCheckedChange = actions.setHonorGlassEnabled,
+        )
+    }
 }
 
 @Composable
@@ -76,47 +107,44 @@ internal fun ManagerMaterialSettingsRow(
     summary: String = "选择模块与适配应用的玻璃材质。",
 ) {
     val choose: (Int) -> Unit = { if (it in items.indices && it != selected) selectMaterial(it) }
-    if (LocalDemoScene.current != null) {
-        DemoChoice("材质", items, selected, choose)
-        return
-    }
-    if (settings.solidBarEnabled || !settings.liquidGlassEnabled) {
-        WindowDropdownPreference(
-            modifier = Modifier.fillMaxWidth(),
-            title = managerText("材质"),
-            summary = managerText(summary),
-            items = items.map { managerText(it) },
-            selectedIndex = selected,
-            onSelectedIndexChange = choose,
-        )
-        return
-    }
-    val open = LocalOpenManagerPopupMenu.current
-    val anchor = remember { arrayOf(Rect.Zero) }
-    Row(
-        Modifier.fillMaxWidth()
-            .onGloballyPositioned { anchor[0] = it.boundsInRoot() }
-            .clickable(role = Role.Button) {
-                if (!anchor[0].isEmpty) open(ManagerPopupMenu(
-                    anchor = anchor[0],
-                    items = items,
-                    selectedIndex = selected,
-                    onSelect = choose,
-                ))
+    val primary = LocalManagerControlPrimary.current ?: MiuixTheme.colorScheme.primary
+    Column(Modifier.fillMaxWidth()) {
+        items.forEachIndexed { index, label ->
+            val isSelected = index == selected
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 56.dp)
+                    .clickable(role = Role.RadioButton) { choose(index) }
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    ManagerMaterialText(
+                        label,
+                        color = if (isSelected) primary else ink,
+                        fontSize = 16.sp,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                    )
+                    if (index == 0 && summary.isNotBlank()) {
+                        ManagerMaterialText(
+                            summary,
+                            color = ink.copy(alpha = 0.62f),
+                            fontSize = 13.sp,
+                        )
+                    }
+                }
+                if (isSelected) {
+                    Icon(
+                        imageVector = Icons.Rounded.Check,
+                        contentDescription = null,
+                        tint = primary,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
-            .padding(horizontal = 18.dp, vertical = 14.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            ManagerMaterialText("材质", color = ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-            ManagerMaterialText(summary, color = ink.copy(alpha = .65f), fontSize = 13.sp)
         }
-        ManagerMaterialText(
-            items.getOrNull(selected) ?: "无模糊",
-            color = ink.copy(alpha = .72f), fontSize = 14.sp,
-        )
-        ManagerMaterialText("›", color = ink.copy(alpha = .72f), fontSize = 18.sp)
     }
 }
 
@@ -140,7 +168,6 @@ internal fun ManagerGlassPopupMenu(
 
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize()
-            .graphicsLayer { alpha = opacity.value }
             .background(MiuixTheme.colorScheme.windowDimming)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
@@ -181,10 +208,11 @@ internal fun ManagerGlassPopupMenu(
                 constraints.maxHeight - insets.getBottom(this),
             )
             val margin = 8.dp.roundToPx()
+            val maxPopupHeight = ((safeArea.height - 2 * margin) * 0.75f).roundToInt().coerceAtLeast(0)
             val popup = measurables.single().measure(constraints.copy(
                 minWidth = 0, minHeight = 0,
                 maxWidth = safeArea.width.coerceAtLeast(0),
-                maxHeight = (safeArea.height - 2 * margin).coerceAtLeast(0),
+                maxHeight = maxPopupHeight,
             ))
             val position = provider.calculatePosition(
                 IntRect(

@@ -1,2 +1,0 @@
--keep class io.github.offlineglass.hook.adapters.systemui.** { *; }
--keep class io.github.offlineglass.hook.adapters.bilibili_island.** { *; }

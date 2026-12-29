@@ -205,6 +205,8 @@ internal object ManagerGerman {
         "折射强度\n100% 原有强度 · 最高 200% · 不影响桌面" to "Brechungsstärke\n100% normal · Max. 200% · Außer Startbildschirm",
         "使用经典导航键" to "Klassische Navigationstasten",
         "顶部渐变模糊" to "Verlaufsunschärfe oben",
+        "荣耀流光通透（原生玻璃）" to "Natives Honor-MagicOS-Glas",
+        "仅荣耀 MagicOS 11 可用，加载失败自动回落原材质。" to "Nur für Honor MagicOS 11. Fällt bei Fehlern automatisch auf das ursprüngliche Material zurück.",
         "在已适配的页面，用渐变模糊替代顶部半透明渐变。" to "Ersetzt den halbtransparenten Verlauf oben auf unterstützten Seiten durch zunehmende Unschärfe.",
         "底部渐变模糊" to "Verlaufsunschärfe unten",
         "模糊区域与状态栏等高。抖音、TikTok 和红果除外。" to "Der Bereich ist so hoch wie die Statusleiste. Ausgenommen sind Douyin, TikTok und Hongguo.",

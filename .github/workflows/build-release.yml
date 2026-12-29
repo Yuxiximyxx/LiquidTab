@@ -79,9 +79,9 @@ jobs:
           "$SDK/zipalign" -p -f 4 "$SRC" dist/aligned.apk
           "$SDK/apksigner" sign --ks "$RUNNER_TEMP/liquidtab-release.keystore" \
             --ks-pass env:STORE_PASSWORD --ks-key-alias "$KEY_ALIAS" --key-pass env:KEY_PASSWORD \
-            --out dist/LiquidTab-3.0.2-fork.1-release.apk dist/aligned.apk
+            --out dist/LiquidTab-3.1-honor1-release.apk dist/aligned.apk
           rm dist/aligned.apk
-          "$SDK/apksigner" verify --print-certs dist/LiquidTab-3.0.2-fork.1-release.apk
+          "$SDK/apksigner" verify --print-certs dist/LiquidTab-3.1-honor1-release.apk
           ls -lh dist
 
       - name: Upload artifact
@@ -94,33 +94,17 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v3.0.2-fork.1
-          name: LiquidTab 3.0.2-fork.1（fork：合并上游 3.0.2，掌盟透明条身）
+          tag_name: v3.1-honor1
+          name: v3.1-honor1
           body: |
-            ## LiquidTab 3.0.2-fork.1（Yuxiximyxx fork）
+            ## LiquidTab v3.1-honor1（试版）
 
-            versionName 3.0.2 / versionCode 30201。合并上游
-            big-dictator/LiquidTab v3.0.2，保留 fork 的掌盟与
-            小黑盒适配；证书与 fork 历史版本相同，可直接覆盖
-            fork 旧版，与上游原版签名不同不能互相覆盖，需先
-            卸载原版。未经真机验证。
-
-            ### 上游 3.0.2 新内容
-
-            - 新增微信读书、番茄免费小说液态玻璃适配。
-            - 渐变模糊效果回归，调整部分应用控件。
-            - 含 2.2.0 小米桌面液态玻璃与底栏折叠、
-              3.0.1 HyperOS 控制中心定制。
-
-            ### fork 定制
-
-            - 掌盟：条身改透明（不要白条），填充不透明度
-              压到 0，只留玻璃折射与图标文字；主条与发布
-              钮保持彻底断开。
-            - 小黑盒：适配原样保留，未改逻辑。
-
-            ### 待真机验
-
-            掌盟透明条身与发布钮断开、小黑盒、微信读书/
-            番茄新适配、渐变模糊。
+            versionName 3.1-honor1 / versionCode 31001。试版：
+            底栏接入荣耀流光通透原生玻璃（honor-glass-sdk，
+            LXgssy/honor-glass-sdk），默认开启，设置「材质」
+            里可关；仅荣耀 MagicOS 11 生效，加载失败自动
+            回落原材质。掌盟主条与发布钮保持断开，关闭
+            荣耀玻璃即恢复透明条身定案；小黑盒逻辑未动。
+            证书与 fork 历史版本相同，可覆盖 fork 旧版。
+            未经真机验证，真机验通后合并 main 转正式版 3.1。
           files: dist/*.apk

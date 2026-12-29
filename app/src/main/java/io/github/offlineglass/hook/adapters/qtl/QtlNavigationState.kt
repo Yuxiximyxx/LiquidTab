@@ -775,34 +775,19 @@ internal class QtlNavigationState(private val host: GlassHostLayout) : AppNaviga
     private fun drawPublish(canvas: Canvas, frame: AdapterNavigationFrame) {
         val layout = frame.barLayout ?: return
         val cx = layout.actionLeft + layout.actionSize / 2f
-        val cy = frame.height / 2f
-        val radius = layout.actionSize / 2f
-        // 圆钮本体优先取身份绑定 (捕获时记录), 免得每帧绘制
-        // 都重跑按资源名的子树/全窗查找 (2.1.8)。
-        val button = QtlSlotBindings.lookup(host.navigationSource)
-            ?.get(QtlViews.CENTER_INDEX)
-            ?: host.navigationSource?.let { QtlViews.findCenterButton(it) }
-        var drawn = false
-        if (button != null && button.width > 0 && button.height > 0) {
-            canvas.save()
-            canvas.clipPath(Path().apply { addCircle(cx, cy, radius, Path.Direction.CW) })
-            drawn = QtlViews.drawLeafCentered(
-                canvas, button, cx, cy, radius * 1.84f,
-            )
-            canvas.restore()
+        val cy = layout.actionCenterY(frame.height.toFloat())
+        // 独立发布圆钮不再叠加绘制宿主原生黑底方块 (bottom_title_center_btn),
+        // 否则会完全遮住圆钮的荣耀流光通透/液态玻璃材质; 改为直接绘制自适应加号图标,
+        // 使其与主条保持一致的原生玻璃质感, 深浅色均清晰可读。点击仍经 QtlSlotBindings 转发至原生按钮。
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeWidth = 2.4f * frame.density
+            color = if (frame.darkGlass) Color.WHITE else Color.rgb(34, 34, 34)
         }
-        if (!drawn) {
-            // 兜底手绘加号, 圆钮永不空白。
-            val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                style = Paint.Style.STROKE
-                strokeCap = Paint.Cap.ROUND
-                strokeWidth = 2.2f * frame.density
-                color = if (frame.darkGlass) Color.WHITE else Color.rgb(40, 40, 40)
-            }
-            val arm = 7f * frame.density
-            canvas.drawLine(cx - arm, cy, cx + arm, cy, paint)
-            canvas.drawLine(cx, cy - arm, cx, cy + arm, paint)
-        }
+        val arm = 8.5f * frame.density
+        canvas.drawLine(cx - arm, cy, cx + arm, cy, paint)
+        canvas.drawLine(cx, cy - arm, cx, cy + arm, paint)
     }
 }
 

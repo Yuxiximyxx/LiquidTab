@@ -4,7 +4,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.foundation.isSystemInDarkTheme
-import io.github.offlineglass.config.ColorMode
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -42,11 +41,7 @@ fun ManagerRoot(settings: ManagerSettings, actions: UiActions) {
     val selectedPage = ManagerPage.available.firstOrNull { it.name == selectedPageName } ?: ManagerPage.HOME
     val onSelected: (ManagerPage) -> Unit = { selectedPageName = it.name }
 
-    val dark = when (settings.colorMode) {
-        ColorMode.SYSTEM -> isSystemInDarkTheme()
-        ColorMode.LIGHT -> false
-        ColorMode.DARK -> true
-    }
+    val dark = isSystemInDarkTheme()
     val controlAccent = if (settings.dynamicColor && settings.liquidGlassEnabled && !settings.solidBarEnabled) {
         when (settings.uiMode) {
             UiMode.MATERIAL -> androidx.compose.material3.MaterialTheme.colorScheme.primary
@@ -54,11 +49,7 @@ fun ManagerRoot(settings: ManagerSettings, actions: UiActions) {
         }
     } else null
     val sliderGestures = androidx.compose.runtime.remember { ManagerSliderGesture() }
-    val outlineToolbar = remember { mutableStateOf<OutlineToolbar?>(null) }
-    val controlCenterStackPage = remember { mutableStateOf<String?>(null) }
     CompositionLocalProvider(LocalManagerSliderGesture provides sliderGestures,
-        LocalControlCenterStackPage provides controlCenterStackPage,
-        LocalOutlineToolbar provides outlineToolbar,
         LocalManagerControlPrimary provides (if (settings.uiMode == UiMode.MATERIAL) androidx.compose.material3.MaterialTheme.colorScheme.primary
             else top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.primary),
         LocalManagerLanguage provides settings.language,

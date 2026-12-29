@@ -205,6 +205,8 @@ internal object ManagerPortuguese {
         "折射强度\n100% 原有强度 · 最高 200% · 不影响桌面" to "Intensidade da refração\n100% usa a intensidade original · Máximo de 200% · A tela inicial tem ajuste próprio",
         "使用经典导航键" to "Usar botões de navegação clássicos",
         "顶部渐变模糊" to "Desfoque gradual no topo",
+        "荣耀流光通透（原生玻璃）" to "Vidro nativo Honor MagicOS",
+        "仅荣耀 MagicOS 11 可用，加载失败自动回落原材质。" to "Apenas para Honor MagicOS 11. Retorna automaticamente ao material original em caso de falha.",
         "在已适配的页面，用渐变模糊替代顶部半透明渐变。" to "Substitui o gradiente translúcido no topo por um desfoque gradual nas páginas compatíveis.",
         "底部渐变模糊" to "Desfoque gradual na parte inferior",
         "模糊区域与状态栏等高。抖音、TikTok 和红果除外。" to "O desfoque tem a altura da barra de status. Exceto no Douyin, TikTok e Hongguo.",

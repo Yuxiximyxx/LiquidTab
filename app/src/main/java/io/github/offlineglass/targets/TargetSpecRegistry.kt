@@ -2,19 +2,11 @@ package io.github.offlineglass.targets
 
 /** Stable display order; each app owns its own TargetSpec.kt. */
 internal object TargetSpecRegistry {
-    val all: List<TargetSpec> = listOfNotNull(
-        if (io.github.offlineglass.BuildConfig.INCLUDE_SYSTEM_UI) io.github.offlineglass.hook.adapters.systemui.targetSpec else null,
+    val all: List<TargetSpec> = listOf(
         io.github.offlineglass.hook.adapters.bilibili.targetSpec,
         io.github.offlineglass.hook.adapters.bilibili_in.targetSpec,
         io.github.offlineglass.hook.adapters.meituan.targetSpec,
         io.github.offlineglass.hook.adapters.meituan_main.targetSpec,
-        io.github.offlineglass.hook.adapters.mihome.targetSpec,
-        io.github.offlineglass.hook.adapters.mi_home.targetSpec,
-        io.github.offlineglass.hook.adapters.personalassistant.targetSpec,
-        io.github.offlineglass.hook.adapters.securitycenter.targetSpec,
-        io.github.offlineglass.hook.adapters.mi_health.targetSpec,
-        io.github.offlineglass.hook.adapters.mi_market.targetSpec,
-        io.github.offlineglass.hook.adapters.mi_community.targetSpec,
         io.github.offlineglass.hook.adapters.netease.targetSpec,
         io.github.offlineglass.hook.adapters.qqmusic.targetSpec,
         io.github.offlineglass.hook.adapters.qtl.targetSpec,
@@ -37,13 +29,8 @@ internal object TargetSpecRegistry {
         io.github.offlineglass.hook.adapters.tieba.targetSpec,
         io.github.offlineglass.hook.adapters.youtube.targetSpec,
         io.github.offlineglass.hook.adapters.weibo.targetSpec,
-        io.github.offlineglass.hook.adapters.mi_file_manager.targetSpec,
-        io.github.offlineglass.hook.adapters.mi_phone.targetSpec,
-        io.github.offlineglass.hook.adapters.mi_messages.targetSpec,
-        io.github.offlineglass.hook.adapters.mi_calendar.targetSpec,
-        io.github.offlineglass.hook.adapters.mi_theme.targetSpec,
-        io.github.offlineglass.hook.adapters.mi_notes.targetSpec,
         io.github.offlineglass.hook.adapters.wechat.targetSpec,
+        io.github.offlineglass.hook.adapters.qq.targetSpec,
         io.github.offlineglass.hook.adapters.weread.targetSpec,
         io.github.offlineglass.hook.adapters.fanqie.targetSpec,
         io.github.offlineglass.hook.adapters.system_picker.targetSpec,

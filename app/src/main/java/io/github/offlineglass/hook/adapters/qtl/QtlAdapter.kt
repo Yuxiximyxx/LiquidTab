@@ -87,8 +87,10 @@ internal object QtlAdapter : TargetAdapter {
 
     private const val TAB_ROW_ID = "tab_title_content"
     private const val CENTER_BUTTON_ID = "bottom_title_center_btn"
+    private const val CONTENT_CONTAINER_ID = "tab_content"
     private const val CENTER_INDEX = 2
     private const val SLOT_COUNT = 5
+    private const val SCROLL_PADDING_SCAN_INTERVAL_MS = 400L
 
     override val sourceCenterActionIndex = CENTER_INDEX
     override val sourceCenterTranslationDp = -2f
@@ -245,10 +247,16 @@ internal object QtlAdapter : TargetAdapter {
         val leakedButton: View?,
         val containers: List<View>,
         val released: List<View>,
+        val marginReleased: List<View>,
+        val tabContent: View?,
+        val reservedBottomPx: Int,
         val guards: Map<ViewGroup, Int>,
+        var lastScrollScanAt: Long = 0L,
     )
 
     private val chromeCaches = java.util.WeakHashMap<ViewGroup, ChromeCache>()
+    private val originalBottomMargins = java.util.WeakHashMap<View, Int>()
+    private val patchedScrollables = java.util.WeakHashMap<ViewGroup, Pair<Int, Int>>()
 
     override fun suppressNativeBottomChrome(navigation: ViewGroup) =
         stripChrome(navigation, force = false)
@@ -270,6 +278,14 @@ internal object QtlAdapter : TargetAdapter {
                 if (it.visibility != View.INVISIBLE) it.visibility = View.INVISIBLE
             }
             cached.released.forEach { reassertReleased(it) }
+            cached.marginReleased.forEach { reassertBottomMarginCleared(it) }
+            val now = android.os.SystemClock.uptimeMillis()
+            if (cached.tabContent != null && cached.reservedBottomPx > 0 &&
+                now - cached.lastScrollScanAt >= SCROLL_PADDING_SCAN_INTERVAL_MS
+            ) {
+                cached.lastScrollScanAt = now
+                ensureScrollableBottomPadding(cached.tabContent, cached.reservedBottomPx)
+            }
             return
         }
         // 全量解析 (每源一次, 或缓存失效/重绑时)。
@@ -281,9 +297,23 @@ internal object QtlAdapter : TargetAdapter {
         val leaked = hideLeakedCenterButton(navigation)
         val containers = stripBarContainers(navigation)
         val (released, guards) = releaseContentAbove(navigation)
+        val (marginReleased, tabContent, reservedBottomPx) = releaseContentBottomMargin(navigation)
+        if (tabContent != null && reservedBottomPx > 0) {
+            ensureScrollableBottomPadding(tabContent, reservedBottomPx)
+        }
         synchronized(chromeCaches) {
-            chromeCaches[navigation] =
-                ChromeCache(row, button, leaked, containers, released, guards)
+            chromeCaches[navigation] = ChromeCache(
+                row = row,
+                centerButton = button,
+                leakedButton = leaked,
+                containers = containers,
+                released = released,
+                marginReleased = marginReleased,
+                tabContent = tabContent,
+                reservedBottomPx = reservedBottomPx,
+                guards = guards,
+                lastScrollScanAt = android.os.SystemClock.uptimeMillis(),
+            )
         }
     }
 
@@ -297,7 +327,8 @@ internal object QtlAdapter : TargetAdapter {
         if (cache.leakedButton != null &&
             !cache.leakedButton.isAttachedToWindow
         ) return false
-        if (cache.containers.any { !isDescendant(navigation, it) }) return false
+        if (cache.tabContent != null && !cache.tabContent.isAttachedToWindow) return false
+        if (cache.containers.any { !it.isAttachedToWindow }) return false
         return cache.guards.all { (parent, count) -> parent.childCount == count }
     }
 
@@ -312,6 +343,166 @@ internal object QtlAdapter : TargetAdapter {
                 params.height = ViewGroup.LayoutParams.MATCH_PARENT
                 child.layoutParams = params
             }
+        }
+    }
+
+    /** 放开 tab_content 等内容容器的 bottomMargin, 避免底栏后方截断露出窗口实色带。 */
+    private fun reassertBottomMarginCleared(view: View) {
+        runCatching {
+            val params = view.layoutParams as? ViewGroup.MarginLayoutParams ?: return
+            if (params.bottomMargin > 0) {
+                synchronized(originalBottomMargins) {
+                    if (!originalBottomMargins.containsKey(view)) {
+                        originalBottomMargins[view] = params.bottomMargin
+                    }
+                }
+                params.bottomMargin = 0
+                view.layoutParams = params
+            }
+            if (view is ViewGroup && view.clipToPadding) {
+                view.clipToPadding = false
+            }
+        }
+    }
+
+    /**
+     * 掌盟 12.10.0 的内容区 `tab_content` (FrameLayout) 带有 marginBottom=60dp,
+     * 导致内容卡片在底栏中部被水平裁切, 下方 60dp 露出窗口实色背景带。
+     * 清零其 bottomMargin (含同级大尺寸内容容器) 让内容完整铺到底栏后方,
+     * 同时把原预留高度转给内部可滚动列表的 paddingBottom + clipToPadding=false,
+     * 确保最后一项仍能滚出底栏上方不被遮挡。
+     */
+    private fun releaseContentBottomMargin(
+        navigation: ViewGroup,
+    ): Triple<List<View>, View?, Int> {
+        val released = ArrayList<View>()
+        var tabContent: View? = null
+        var reservedPx = 0
+        runCatching {
+            val density = navigation.resources.displayMetrics.density
+            val root = navigation.rootView
+            tabContent = root?.let { findByEntryName(it, CONTENT_CONTAINER_ID) }
+            val candidates = LinkedHashSet<View>()
+            tabContent?.let { candidates += it }
+            var chainChild: View = navigation
+            var ancestor = navigation.parent as? ViewGroup
+            var depth = 0
+            while (ancestor != null && depth < 4) {
+                if (ancestor.height > 0) {
+                    for (i in 0 until ancestor.childCount) {
+                        val child = ancestor.getChildAt(i) ?: continue
+                        if (child === chainChild || isDescendant(navigation, child)) continue
+                        if (child.height >= ancestor.height * 0.4f) {
+                            candidates += child
+                        }
+                    }
+                }
+                chainChild = ancestor
+                ancestor = ancestor.parent as? ViewGroup
+                depth++
+            }
+            for (view in candidates) {
+                val params = view.layoutParams as? ViewGroup.MarginLayoutParams ?: continue
+                val orig = synchronized(originalBottomMargins) {
+                    originalBottomMargins[view] ?: params.bottomMargin.also {
+                        if (it > 0) originalBottomMargins[view] = it
+                    }
+                }
+                if (orig > 0) {
+                    reservedPx = maxOf(reservedPx, orig)
+                    if (params.bottomMargin != 0) {
+                        params.bottomMargin = 0
+                        view.layoutParams = params
+                    }
+                    if (view is ViewGroup && view.clipToPadding) {
+                        view.clipToPadding = false
+                    }
+                    released += view
+                }
+            }
+            if (tabContent == null && released.isNotEmpty()) {
+                tabContent = released.first()
+            }
+            if (reservedPx <= 0 && navigation.height > 0) {
+                reservedPx = maxOf(navigation.height, (60f * density).toInt())
+            }
+        }
+        return Triple(released, tabContent, reservedPx)
+    }
+
+    /**
+     * 为内容区内的可见可滚动列表补回底部留白 (paddingBottom + clipToPadding=false),
+     * 使列表最后一项仍能滚出悬浮底栏上方, 且通过 WeakHashMap 防止重复累加。
+     */
+    private fun ensureScrollableBottomPadding(contentRoot: View, extraBottomPx: Int) {
+        if (extraBottomPx <= 0 || !contentRoot.isAttachedToWindow) return
+        runCatching {
+            val stack = ArrayDeque<View>()
+            stack += contentRoot
+            var visited = 0
+            while (stack.isNotEmpty() && visited++ < 400) {
+                val view = stack.removeLast()
+                if (view.visibility == View.GONE) continue
+                if (view is ViewGroup) {
+                    if (isVerticalScrollableList(view)) {
+                        applyScrollableBottomPadding(view, extraBottomPx)
+                        continue
+                    }
+                    for (i in view.childCount - 1 downTo 0) {
+                        stack += view.getChildAt(i)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun isVerticalScrollableList(view: ViewGroup): Boolean {
+        val name = view.javaClass.name
+        if (name.contains("RecyclerView") ||
+            name.contains("ListView") ||
+            name.contains("NestedScrollView") ||
+            name.endsWith(".ScrollView")
+        ) {
+            return true
+        }
+        var cls: Class<*>? = view.javaClass.superclass
+        var hops = 0
+        while (cls != null && cls != ViewGroup::class.java && hops++ < 5) {
+            val superName = cls.name
+            if (superName.contains("RecyclerView") ||
+                superName.contains("ListView") ||
+                superName.contains("NestedScrollView") ||
+                superName.endsWith(".ScrollView")
+            ) {
+                return true
+            }
+            cls = cls.superclass
+        }
+        return false
+    }
+
+    private fun applyScrollableBottomPadding(list: ViewGroup, extraBottomPx: Int) {
+        val targetBottom = synchronized(patchedScrollables) {
+            val prev = patchedScrollables[list]
+            if (prev != null) {
+                val (origBottom, appliedExtra) = prev
+                if (appliedExtra == extraBottomPx &&
+                    list.paddingBottom >= origBottom + extraBottomPx &&
+                    !list.clipToPadding
+                ) {
+                    return
+                }
+                patchedScrollables[list] = origBottom to extraBottomPx
+                origBottom + extraBottomPx
+            } else {
+                val origBottom = list.paddingBottom
+                patchedScrollables[list] = origBottom to extraBottomPx
+                origBottom + extraBottomPx
+            }
+        }
+        if (list.clipToPadding) list.clipToPadding = false
+        if (list.paddingBottom < targetBottom) {
+            list.setPadding(list.paddingLeft, list.paddingTop, list.paddingRight, targetBottom)
         }
     }
 
@@ -349,6 +540,16 @@ internal object QtlAdapter : TargetAdapter {
                 if (!qualifies) break
                 clearChrome(current)
                 cleared += current
+                // 同时清理底栏壳层内的顶部分割线/阴影条 (高 <= 4dp 的装饰子视图)。
+                val maxDividerH = (4f * density).toInt().coerceAtLeast(1)
+                for (i in 0 until current.childCount) {
+                    val sibling = current.getChildAt(i) ?: continue
+                    if (sibling === navigation || isDescendant(navigation, sibling)) continue
+                    if (sibling.height in 1..maxDividerH && sibling.width >= row.width * 0.8f) {
+                        clearChrome(sibling)
+                        cleared += sibling
+                    }
+                }
                 current = current.parent as? ViewGroup
                 depth++
             }

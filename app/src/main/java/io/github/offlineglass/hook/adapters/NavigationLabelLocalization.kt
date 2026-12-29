@@ -15,8 +15,6 @@ internal object NavigationLabelLocalization {
     private val labels = mapOf(
         "bilibili" to mapOf("首页" to "Home", "动态" to "Feed", "会员购" to "Mall", "我的" to "Profile"),
         "bilibili_in" to mapOf("首页" to "Home", "关注" to "Following", "消息" to "Inbox", "我的" to "Profile"),
-        "mihome" to mapOf("米家" to "Home", "智能" to "Smart", "产品" to "Products", "商城" to "Shop", "我的" to "Profile"),
-        "mi_health" to mapOf("健康" to "Health", "运动" to "Workout", "设备" to "Devices", "我的" to "Profile"),
         "netease" to mapOf("首页" to "Home", "搜索" to "Search", "笔记" to "Notes", "我的" to "Account"),
         "qqmusic" to mapOf("首页" to "Home", "视频" to "Videos", "刷歌" to "Discover", "星光" to "Starlight", "我的" to "My Music"),
         "spotify" to mapOf("主页" to "Home", "首页" to "Home", "搜索" to "Search", "音乐库" to "Your Library", "创建" to "Create", "Premium" to "Premium"),
@@ -48,6 +46,9 @@ internal object NavigationLabelLocalization {
         "wechat" to mapOf(
             "微信" to "Chats", "聊天" to "Chats", "通讯录" to "Contacts", "联系人" to "Contacts",
             "发现" to "Discover", "探索" to "Discover", "我" to "Me", "个人" to "Me",
+        ),
+        "qq" to mapOf(
+            "消息" to "Messages", "联系人" to "Contacts", "动态" to "Feed",
         ),
         "huawei_health" to mapOf("首页" to "Health", "运动" to "Exercise", "健康" to "Health", "我的" to "Me"),
         "instagram" to mapOf(

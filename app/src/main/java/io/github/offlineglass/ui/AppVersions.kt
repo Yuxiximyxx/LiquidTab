@@ -8,17 +8,9 @@ private val supportedVersions = mapOf(
     "com.dragon.read" to "7.4.9.32",
     "com.autonavi.minimap" to "17.06.0.2020", // 高德地图
     "tv.danmaku.bili" to "9.24.0", // 哔哩哔哩
-    "com.android.systemui" to "17.03.260226.r", // 系统界面
-    "com.miui.home" to "RELEASE-8.01.03.343-261102-12071722-R", // 小米桌面
-    "com.miui.personalassistant" to "25.41.91.00-11202016", // 智能助理
-    "com.miui.securitycenter" to "13.8.6-261127.0.1", // 手机管家
     "com.bilibili.app.in" to "6.10.0", // 哔哩哔哩国际版
     "com.sankuai.meituan.takeoutnew" to "8.88.3", // 美团外卖
     "com.sankuai.meituan" to "12.71.402", // 美团
-    "com.xiaomi.smarthome" to "11.11.501", // 米家
-    "com.xiaomi.vipaccount" to "6.8.5", // 小米社区
-    "com.mi.health" to "3.62.0", // 小米运动健康
-    "com.xiaomi.market" to "4.133.s.00", // 小米应用商店
     "com.netease.cloudmusic" to "9.6.45", // 网易云音乐
     "com.tencent.qqmusic" to "21.0.7.8", // QQ 音乐
     "com.spotify.music" to "9.2.8.2987", // Spotify
@@ -49,18 +41,11 @@ private val supportedVersions = mapOf(
     "org.telegram.messenger" to "13.4.6", // Telegram
 )
 
-private val hyperOsVersions = listOf("4.0.6", "4.0.8")
-private val hyperOsBuild = Regex("""^OS([0-9]+\.[0-9]+\.[0-9]+)(?:\.|$)""")
-private val hyperOsVersion by lazy {
-    hyperOsBuild.find(android.os.Build.VERSION.INCREMENTAL)?.groupValues?.get(1)
-}
-
 internal fun ManagerSettings.displayVersion(pkg: String): String? =
-    if (pkg == HyperOsApps.route) hyperOsVersion else installedVersions[pkg]
+    installedVersions[pkg]
 
 internal fun ManagerSettings.mismatchedVersion(pkg: String): String? {
     val actual = displayVersion(pkg) ?: return null
-    if (pkg == HyperOsApps.route) return if (actual in hyperOsVersions) null else hyperOsVersions.joinToString(" / ")
     return supportedVersions[pkg]?.takeIf { it != actual }
 }
 

@@ -2,13 +2,6 @@ package io.github.offlineglass.ui
 
 import kotlin.math.roundToInt
 
-import io.github.offlineglass.hook.adapters.mi_home.HomeMenuBlurControl
-import io.github.offlineglass.hook.adapters.securitycenter.SECURITY_KEY
-import io.github.offlineglass.hook.adapters.securitycenter.SIDEBAR_TITLE
-import io.github.offlineglass.config.SidebarMode
-import io.github.offlineglass.config.SidebarGlassSettings
-import io.github.offlineglass.hook.adapters.personalassistant.ASSISTANT_TARGET_KEY
-import io.github.offlineglass.hook.adapters.personalassistant.ASSISTANT_TARGET_SUMMARY
 import io.github.offlineglass.ui.ManagerFeedbackMaterialSwitch as Switch
 
 import androidx.activity.compose.BackHandler
@@ -78,7 +71,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
-import io.github.offlineglass.hook.adapters.systemui.formatSystemUiButtonBlurPx
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
@@ -86,7 +78,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
-import io.github.offlineglass.config.ColorMode
 import io.github.offlineglass.config.GlassConfig
 import io.github.offlineglass.config.DouyinTopChannels
 import io.github.offlineglass.config.TikTokTopChannels
@@ -123,12 +114,14 @@ fun MaterialManager(
     BackHandler(enabled = selectedPage == ManagerPage.HOME && homeSubpage != ManagerHomeSubpage.NONE) {
         homeSubpageName = ManagerHomeSubpage.NONE.name
     }
+    var settingsAboutOpen by rememberSaveable { mutableStateOf(false) }
+    BackHandler(enabled = selectedPage == ManagerPage.SETTINGS && settingsAboutOpen) {
+        settingsAboutOpen = false
+    }
     var entryTargetKey by rememberSaveable { mutableStateOf<String?>(null) }
-    val detailRoute = entryTargetKey?.removePrefix("${HyperOsApps.route}/")
-    val outlineToolbar = LocalOutlineToolbar.current?.value
-    val stackPage = LocalControlCenterStackPage.current
-    val editingStack = detailRoute == SystemUiSection.SHADE.route && stackPage?.value != null
-    val entryTarget = detailRoute?.let(HyperOsApps::targetForRoute)
+    val entryTarget = entryTargetKey?.let { route ->
+        AppCatalog.uiTargets.firstOrNull { it.key == route.substringBefore('/') }
+    }
     val surfaceColor = MaterialTheme.colorScheme.surfaceContainer
     // Both liquid modes share the page. Only the bottom bar chooses a renderer.
     val scene = rememberManagerGlasmioScene(surfaceColor)
@@ -140,6 +133,7 @@ fun MaterialManager(
     }
     val pagerState = rememberManagerPagerState(selectedPage) { page ->
         if (page != ManagerPage.HOME) homeSubpageName = ManagerHomeSubpage.NONE.name
+        if (page != ManagerPage.SETTINGS) settingsAboutOpen = false
         onSelectedPage(page)
     }
     androidx.compose.runtime.CompositionLocalProvider(LocalDemoScene provides pageScene) {
@@ -162,55 +156,33 @@ fun MaterialManager(
                     versionWarning = appDetail?.let { settings.mismatchedVersion(it.packageName) },
                     title = when {
                         page == ManagerPage.HOME && homeSubpage != ManagerHomeSubpage.NONE -> homeSubpage.title
-                        page == ManagerPage.APPS && editingStack -> "叠放组件"
-                        page == ManagerPage.APPS && detailRoute == "mi_home/shortcut-menu" -> "长按菜单"
+                        page == ManagerPage.SETTINGS && settingsAboutOpen -> "关于"
                         page == ManagerPage.APPS && entryTargetKey in setOf(DouyinTopChannels.SETTINGS_ROUTE, TikTokTopChannels.ROUTE) -> "选择常驻顶栏页面"
-                        page == ManagerPage.APPS -> HomeParameterSection.forRoute(detailRoute)?.title
-                            ?: SystemUiSection.forRoute(detailRoute)?.title
-                            ?: entryTarget?.displayName ?: page.title
+                        page == ManagerPage.APPS -> entryTarget?.displayName ?: page.title
                         else -> page.title
                     },
                     onBack = when {
                         page == ManagerPage.HOME && homeSubpage != ManagerHomeSubpage.NONE -> ({ homeSubpageName = ManagerHomeSubpage.NONE.name })
-                        page == ManagerPage.APPS && editingStack -> ({ stackPage?.value = null })
+                        page == ManagerPage.SETTINGS && settingsAboutOpen -> ({ settingsAboutOpen = false })
                         page == ManagerPage.APPS && entryTarget != null -> ({
-                            entryTargetKey = SystemUiSection.parentRoute(entryTargetKey)
+                            entryTargetKey = entryTargetKey?.substringBeforeLast('/', missingDelimiterValue = "")?.ifEmpty { null }
                         })
                         else -> null
                     },
-                    hint = outlineToolbar?.hint.takeIf { page == ManagerPage.APPS && detailRoute == SystemUiSection.SHADE.route && !editingStack },
-                    endPadding = if (page == ManagerPage.APPS && detailRoute == SystemUiSection.SHADE.route && !editingStack)
-                        outlineToolbar?.end ?: 16.dp else 16.dp,
                     trailingAction = {
-                        if (page == ManagerPage.SETTINGS) {
+                        if (page == ManagerPage.SETTINGS && !settingsAboutOpen) {
                             RestoreParametersButton { restoreSettingsSliders(settings, previewActions) }
-                        } else if (page == ManagerPage.APPS && !editingStack) {
-                            if (detailRoute == SystemUiSection.SHADE.route || detailRoute == SystemUiSection.LOCKSCREEN.route) ShadeMaterialAction {
-                                entryTargetKey = entryTargetKey?.let { "$it/material" }
-                            } else if (detailRoute == SystemUiSection.SHADE_MATERIAL.route && entryTarget != null) {
-                                RestoreShadeMaterialAction(entryTarget.packageName, settings, actions)
-                            } else if (detailRoute == ASSISTANT_TARGET_KEY) {
-                                RestoreParametersButton(actions.restoreAssistant)
-                            } else if (detailRoute == SECURITY_KEY) {
-                                if (settings.sidebarSelection == SidebarMode.LEGACY) RestoreParametersButton(actions.restoreSidebar)
-                            } else if (entryTarget != null && (detailRoute == HomeParameterSection.MATERIAL.route ||
-                                detailRoute == "mi_home/shortcut-menu")) {
-                                RestoreDesktopParameters(entryTarget.packageName, detailRoute == "mi_home/shortcut-menu", settings, actions)
-                            } else if (detailRoute == HomeParameterSection.DOCK.route) {
-                                RestoreDockAction(settings, actions)
-                            } else if (detailRoute != SystemUiSection.LOCK_MATERIAL.route) {
-                                if (entryTarget != null && detailRoute == entryTarget.key)
-                                    DefaultOrderButton(entryTarget, settings, actions)
-                                HyperOsRestartAction(entryTargetKey, entryTarget, settings)
-                            }
+                        } else if (page == ManagerPage.APPS && entryTarget != null && entryTargetKey == entryTarget.key) {
+                            DefaultOrderButton(entryTarget, settings, actions)
                         }
                     },
                 )
             }
         },
         bottomBar = {
-            if (selectedPage != ManagerPage.APPS || detailRoute != SystemUiSection.SHADE.route) ManagerBottomBarVisibility(
-                visible = !(selectedPage == ManagerPage.APPS && entryTarget != null),
+            ManagerBottomBarVisibility(
+                visible = !(selectedPage == ManagerPage.APPS && entryTarget != null) &&
+                    !(selectedPage == ManagerPage.SETTINGS && settingsAboutOpen),
                 heightDp = managerBottomBarSlotHeight(previewGlass),
             ) {
             if (selectedPage != ManagerPage.HOME || homeSubpage == ManagerHomeSubpage.NONE) dock(previewGlass) { ManagerGlassBottomBar(
@@ -249,13 +221,11 @@ fun MaterialManager(
         ManagerPageScene(scene, innerPadding,
             bottomBlur = settings.glass.bottomGradientBlurEnabled &&
                 (selectedPage != ManagerPage.HOME || homeSubpage == ManagerHomeSubpage.NONE) &&
-                (selectedPage != ManagerPage.APPS || (entryTarget == null && detailRoute != SystemUiSection.SHADE.route)),
+                (selectedPage != ManagerPage.APPS || entryTarget == null),
             pageModifier = if (glasmioScene == null) Modifier.layerBackdrop(glassBackdrop) else Modifier) {
             ManagerPagePager(
                 pagerState = pagerState,
-                allowSwipe = selectedPage != ManagerPage.APPS ||
-                    (detailRoute != SystemUiSection.SHADE.route &&
-                        detailRoute?.startsWith(SystemUiSection.SHADE.route + "/") != true),
+                allowSwipe = true,
                 modifier = Modifier.fillMaxSize(),
             ) { page ->
                 when (page) {
@@ -283,7 +253,19 @@ fun MaterialManager(
                     entryTargetKey = entryTargetKey,
                     onEntryTargetChange = { entryTargetKey = it },
                 )
-                ManagerPage.SETTINGS -> MaterialSettings(settings, innerPadding, previewActions)
+                ManagerPage.SETTINGS -> AnimatedContent(
+                    targetState = settingsAboutOpen,
+                    modifier = Modifier.fillMaxSize(),
+                    transitionSpec = {
+                        val pushing = targetState && !initialState
+                        (slideInHorizontally { width -> if (pushing) width else -width } + fadeIn()) togetherWith
+                            (slideOutHorizontally { width -> if (pushing) -width else width } + fadeOut())
+                    },
+                    label = "material-settings-about",
+                ) { about ->
+                    if (about) ManagerAboutPage(innerPadding, miuix = false)
+                    else MaterialSettings(settings, innerPadding, previewActions) { settingsAboutOpen = true }
+                }
                 }
             }
         }
@@ -493,7 +475,7 @@ private fun MaterialApps(
 ) {
     val listState = androidx.compose.runtime.saveable.rememberSaveableStateHolder()
     BackHandler(enabled = isActive && entryTargetKey != null) {
-        onEntryTargetChange(SystemUiSection.parentRoute(entryTargetKey))
+        onEntryTargetChange(entryTargetKey?.substringBeforeLast('/', missingDelimiterValue = "")?.ifEmpty { null })
     }
     // Ordinary transitions for both toolbar and system back. Navigation's
     // predictive scene previously consumed system pop with a None transition.
@@ -507,67 +489,17 @@ private fun MaterialApps(
         },
         label = "material-app-detail",
     ) { route ->
-        val key = route?.removePrefix("${HyperOsApps.route}/")
-        val openDetail: (String?) -> Unit = { child ->
-            onEntryTargetChange(if (route != key && child != null) "${HyperOsApps.route}/$child" else child)
-        }
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer)) {
-            if (key == null) {
+            if (route == null) {
                 listState.SaveableStateProvider("apps") {
                     MaterialAppList(settings, padding, actions, "", onEntryTargetChange)
                 }
-            } else if (key == HyperOsApps.route) {
-                if (HyperOsApps.isVisible(settings.installedPackages)) {
-                    listState.SaveableStateProvider("hyperos") {
-                        MaterialAppList(settings, padding, actions, "", { child ->
-                            onEntryTargetChange(child?.let { "${HyperOsApps.route}/$it" })
-                        }, insideHyperOs = true)
-                    }
-                }
             } else {
-                val target = AppCatalog.uiTargets.firstOrNull { it.key == key.substringBefore('/') }
-                val homeSection = HomeParameterSection.forRoute(key)
+                val target = AppCatalog.uiTargets.firstOrNull { it.key == route.substringBefore('/') }
                 if (target != null) {
-                    if (key == DouyinTopChannels.SETTINGS_ROUTE) MaterialDouyinTopChannels(target, settings, padding, actions)
-                    else if (key == TikTokTopChannels.ROUTE) MaterialTikTokTopChannels(target, settings, padding, actions)
-                    else if (key == "mi_home/shortcut-menu") MaterialHomeMenuSettings(target, settings, padding, actions)
-                    else if (homeSection != null) MaterialHomeParameters(homeSection, target, settings, padding, actions)
-                    else if (key == SECURITY_KEY) LazyColumn(
-                        userScrollEnabled = LocalManagerSliderGesture.current?.active != true,
-                        contentPadding = padding) {
-                        item { SidebarMaterialMenu(settings, actions) { selected, open ->
-                            Card(onClick = open, modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
-                                ListItem(headlineContent = { Text(SIDEBAR_TITLE) }, supportingContent = { Text(selected) },
-                                    trailingContent = { Icon(Icons.Filled.ChevronRight, null) })
-                            }
-                        } }
-                        if (settings.sidebarSelection == SidebarMode.LEGACY) item {
-                            val config = settings.appConfigs[target.packageName]
-                            ManagerSliderGroup {
-                                MaterialEffectSlider("背景模糊半径",
-                                    config?.sidebarGlassBlurDp ?: SidebarGlassSettings.DEFAULT_BLUR,
-                                    SidebarGlassSettings.blurRange, detents = listOf(SliderDetent(2f, "2 dp")), valueSuffix = " dp", onChange = actions.setSidebarGlassBlur)
-                                MaterialEffectSlider("折射范围",
-                                    config?.sidebarGlassRefractionRangeDp ?: SidebarGlassSettings.DEFAULT_REFRACTION_RANGE,
-                                    SidebarGlassSettings.refractionRange, detents = listOf(SliderDetent(25f, "25 dp")), valueSuffix = " dp",
-                                    onChange = actions.setSidebarGlassRefractionRange)
-                                MaterialEffectSlider("折射强度",
-                                    config?.sidebarGlassRefractionStrengthPercent ?: SidebarGlassSettings.DEFAULT_REFRACTION_STRENGTH,
-                                    SidebarGlassSettings.strengthRange, detents = listOf(SliderDetent(150f, "150%")), valueSuffix = "%",
-                                    onChange = actions.setSidebarGlassRefractionStrength)
-                            }
-                        }
-                    }
-                    else if (key == ASSISTANT_TARGET_KEY) MaterialAssistantSettings(
-                        padding, settings.appConfigs[target.packageName]?.assistantBackdropBlurPercent ?: 100,
-                        actions.setAssistantBackdropBlur,
-                        settings.appConfigs[target.packageName]?.assistantWidgetTintPercent ?: 24, actions.setAssistantWidgetTint,
-                        settings.assistantDesktopScalePercent, actions.setAssistantDesktopScale,
-                    )
-                    else if (io.github.offlineglass.BuildConfig.INCLUDE_SYSTEM_UI && target.key == "systemui") MaterialSystemUiSettings(
-                        target, settings, padding, actions, SystemUiSection.forRoute(key), openDetail,
-                    )
-                    else MaterialAppOverride(target, settings, padding, actions, openDetail)
+                    if (route == DouyinTopChannels.SETTINGS_ROUTE) MaterialDouyinTopChannels(target, settings, padding, actions)
+                    else if (route == TikTokTopChannels.ROUTE) MaterialTikTokTopChannels(target, settings, padding, actions)
+                    else MaterialAppOverride(target, settings, padding, actions, onEntryTargetChange)
                 }
             }
         }
@@ -583,9 +515,14 @@ private fun MaterialAppList(
     onEntryTargetChange: (String?) -> Unit,
     insideHyperOs: Boolean = false,
 ) {
-    val sections = remember(query, settings.installedPackages, settings.language, settings.appEnabled, insideHyperOs) {
-        val targets = HyperOsApps.listTargets(settings, query, insideHyperOs)
-        managerAppSections(targets, settings.appEnabled, insideHyperOs)
+    val sections = remember(query, settings.installedPackages, settings.language, settings.appEnabled) {
+        val trimmed = query.trim()
+        val targets = AppCatalog.uiTargets.filter { target ->
+            (target.alwaysShowInManager || target.packageName in settings.installedPackages) &&
+                (trimmed.isEmpty() || target.displayName.contains(trimmed, ignoreCase = true) ||
+                    target.packageName.contains(trimmed, ignoreCase = true))
+        }
+        managerAppSections(targets, settings.appEnabled, false)
     }
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
     val index = remember(sections, insideHyperOs) {
@@ -609,7 +546,6 @@ private fun MaterialAppList(
             items(section.apps, key = { it.packageName }) { target ->
                 val version = settings.displayVersion(target.packageName)
                 val subtitle = when {
-                    target.key == HyperOsApps.route -> version ?: "版本未知"
                     version != null -> version
                     target.packageName in settings.installedPackages -> "版本未知"
                     else -> "未安装"
@@ -638,18 +574,12 @@ private fun MaterialAppList(
                             }
                             Icon(
                                 Icons.Filled.ChevronRight,
-                                when (target.key) {
-                                    HyperOsApps.route -> "打开 HyperOS 设置"
-                                    SECURITY_KEY -> "打开手机管家设置"
-                                    ASSISTANT_TARGET_KEY -> "打开智能助理设置"
-                                    "systemui" -> "打开系统界面设置"
-                                    else -> "打开底栏入口设置"
-                                },
+                                "打开底栏入口设置",
                                 modifier = Modifier.clickable { onEntryTargetChange(target.key) },
                             )
                             Switch(
-                                checked = HyperOsApps.isEnabled(target, settings),
-                                onCheckedChange = { HyperOsApps.setEnabled(target, it, settings, actions) },
+                                checked = settings.appEnabled[target.packageName] != false,
+                                onCheckedChange = { actions.setAppEnabled(target.packageName, it) },
                             )
                         }
                     }
@@ -731,297 +661,6 @@ private fun MaterialTikTokTopChannels(target: TargetSpec, settings: ManagerSetti
 }
 
 @Composable
-private fun MaterialAssistantSettings(padding: PaddingValues, blurPercent: Int, onBlurChange: (Int) -> Unit,
-    tintPercent: Int, onTintChange: (Int) -> Unit,
-    scalePercent: Int, onScaleChange: (Int) -> Unit) {
-    LazyColumn(
-        userScrollEnabled = LocalManagerSliderGesture.current?.active != true,
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp,
-        top = padding.calculateTopPadding() + 12.dp, bottom = padding.calculateBottomPadding() + 16.dp),
-        verticalArrangement = Arrangement.spacedBy(if (LocalDemoScene.current != null) 20.dp else 12.dp)) {
-        item {
-            Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
-                Column(Modifier.padding(16.dp)) {
-                    MaterialEffectSlider(
-                        ASSISTANT_BLUR_TITLE, blurPercent.toFloat(), 0f..100f, detents = listOf(SliderDetent(30f, "30%")),
-                        valueFormatter = { "${it.roundToInt()}%" },
-                    ) { value ->
-                        val percent = value.roundToInt()
-                        if (percent != blurPercent) onBlurChange(percent)
-                    }
-                    Text(ASSISTANT_BLUR_SUMMARY, style = MaterialTheme.typography.bodyMedium)
-                }
-            }
-        }
-        item {
-            Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
-                Column(Modifier.padding(16.dp)) {
-                    MaterialEffectSlider(
-                        ASSISTANT_TINT_TITLE, tintPercent.toFloat(), 0f..100f, detents = listOf(SliderDetent(25f, "25%")),
-                        valueFormatter = { "${it.roundToInt()}%" },
-                    ) { value ->
-                        val percent = value.roundToInt()
-                        if (percent != tintPercent) onTintChange(percent)
-                    }
-                }
-            }
-        }
-        item {
-            Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
-                Column(Modifier.padding(16.dp)) {
-                    MaterialEffectSlider(
-                        ASSISTANT_SCALE_TITLE, scalePercent.toFloat(), 0f..100f, detents = listOf(SliderDetent(30f, "30%")),
-                        valueFormatter = { "${it.roundToInt()}%" },
-                    ) { value ->
-                        val percent = value.roundToInt()
-                        if (percent != scalePercent) onScaleChange(percent)
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MaterialSystemUiSettings(
-    target: TargetSpec,
-    settings: ManagerSettings,
-    padding: PaddingValues,
-    actions: UiActions,
-    section: SystemUiSection?,
-    onNavigate: (String) -> Unit,
-) {
-    val config = settings.appConfigs[target.packageName] ?: settings.glass
-    fun save(value: GlassConfig) = actions.setAppConfig(target.packageName, value)
-    if (section == SystemUiSection.LOCKSCREEN) {
-        LockScreenEditor(config, padding, miuix = false, settings = settings, save = ::save)
-        return
-    }
-    if (section == SystemUiSection.LOCK_MATERIAL) {
-        LockMaterialPage(config, padding, miuix = false, settings = settings, save = ::save)
-        return
-    }
-    if (section == SystemUiSection.GESTURE_HINT) {
-        LazyColumn(contentPadding = padding) {
-            item {
-                Card { MaterialSwitchRow("自动隐藏", "关闭后在应用内持续显示，桌面和最近任务仍隐藏。", config.gestureHintAutoHide) { save(config.copy(gestureHintAutoHide = it)) } }
-            }
-            item {
-                Card { MaterialSwitchRow("跟随窗口", "提示线随应用窗口移动，关闭后使用系统原生动效",
-                    config.gestureHintFollowWindow) { save(config.copy(gestureHintFollowWindow = it)) } }
-            }
-        }
-        return
-    }
-    if (section == null || section == SystemUiSection.ISLAND) {
-        LazyColumn(
-            userScrollEnabled = LocalManagerSliderGesture.current?.active != true,
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp,
-                top = padding.calculateTopPadding() + 12.dp, bottom = padding.calculateBottomPadding() + 16.dp),
-            verticalArrangement = Arrangement.spacedBy(if (LocalDemoScene.current != null) 20.dp else 12.dp),
-        ) {
-            if (section == null) {
-                items(SystemUiSection.entries.filter { SystemUiSection.parentRoute(it.route) == "systemui" }, key = { it.route }) { feature ->
-                    Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
-                        Row(
-                            Modifier.fillMaxWidth().padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Row(
-                                Modifier.weight(1f).clickable { onNavigate(feature.route) },
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(feature.title, style = MaterialTheme.typography.titleMediumEmphasized)
-                                    Text(feature.summary, style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                Icon(Icons.Filled.ChevronRight, null)
-                            }
-                            if (feature.hasSwitch) Switch(
-                                checked = feature.enabled(config),
-                                onCheckedChange = { save(feature.update(config, it)) },
-                            )
-                        }
-                    }
-                }
-                item(key = "systemui_glasmio_curve") {
-                    Card { MaterialSwitchRow("glasmio连续曲线", "统一锁屏、侧边音量条、控制中心和通知中心的圆角",
-                        config.systemUiGlasmioCurve) { save(config.copy(systemUiGlasmioCurve = it)) } }
-                }
-                if (io.github.offlineglass.BuildConfig.DEBUG_FUSION_TWO_ROWS) item {
-                    Card {
-                        MaterialEffectSlider("融合设备中心调试 · 模拟按键数量", config.systemUiFusionPreviewCount.toFloat(),
-                            0f..4f, valueFormatter = { if (it.roundToInt() == 0) "关闭" else "${it.roundToInt()} 个" }) {
-                            save(config.copy(systemUiFusionPreviewCount = it.roundToInt()))
-                        }
-                    }
-                }
-            } else {
-                item {
-                    Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
-                        MaterialSwitchRow("连续曲线", "收起时让边界和描边使用连续曲线。", config.systemUiIslandContinuousCorners) {
-                            save(config.copy(systemUiIslandContinuousCorners = it))
-                        }
-                        MaterialSwitchRow("始终显示描边", "收起时在浅色背景上也显示描边。", config.systemUiIslandAlwaysStroke) {
-                            save(config.copy(systemUiIslandAlwaysStroke = it))
-                        }
-                        MaterialSwitchRow("实时音频动画", "实验功能，柱条随当前媒体应用的音频变化。", config.systemUiIslandAudio) {
-                            save(config.copy(systemUiIslandAudio = it))
-                        }
-                    }
-                }
-            }
-        }
-        return
-    }
-    if (section == SystemUiSection.SHADE) {
-        ControlCenterOutlineEditor(config, padding, settings, ::save)
-        return
-    }
-    if (section == SystemUiSection.SHADE_MATERIAL) {
-        LazyColumn(
-            userScrollEnabled = LocalManagerSliderGesture.current?.active != true,
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp,
-            top = padding.calculateTopPadding() + 12.dp, bottom = padding.calculateBottomPadding() + 16.dp),
-            verticalArrangement = Arrangement.spacedBy(if (LocalDemoScene.current != null) 20.dp else 12.dp)) {
-            item {
-                Card {
-                    Column {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f).clickable { onNavigate(SystemUiSection.SHADE_LIQUID.route) }.padding(16.dp)) {
-                            Text("液态玻璃")
-                            Text("调节模糊与折射", style = MaterialTheme.typography.bodySmall)
-                        }
-                        Icon(Icons.Filled.ChevronRight, null)
-                        Switch(checked = config.usesShadeLiquidGlass,
-                            onCheckedChange = { save(config.copy(systemUiShadeEnabled = it, systemUiShadeSoftGlass = !it)) })
-                    }
-                    MaterialSwitchRow("原生材质", "使用系统原生材质。", !config.usesShadeLiquidGlass) { save(config.copy(systemUiShadeSoftGlass = it, systemUiShadeEnabled = !it)) }
-                    }
-                }
-            }
-            item {
-                Card {
-                    MaterialEffectSlider("通知卡片圆角大小", config.systemUiNotificationCornerPercent, 0f..200f,
-                        detents = listOf(SliderDetent(120f, "120%")), valueSuffix = "%") {
-                        save(config.copy(systemUiNotificationCornerPercent = it))
-                    }
-                }
-            }
-        }
-        return
-    }
-    if (section == SystemUiSection.SHADE_LIQUID) {
-        val maximum = io.github.offlineglass.hook.adapters.systemui.rememberSystemUiNativeBlurMaximum()
-        LazyColumn(
-            userScrollEnabled = LocalManagerSliderGesture.current?.active != true,
-            contentPadding = PaddingValues(start = 16.dp, end = 16.dp,
-            top = padding.calculateTopPadding() + 12.dp, bottom = padding.calculateBottomPadding() + 16.dp),
-            verticalArrangement = Arrangement.spacedBy(if (LocalDemoScene.current != null) 20.dp else 12.dp)) {
-            if (!config.usesShadeLiquidGlass) {
-                item { Text("开启液态玻璃后可调节模糊与折射。", Modifier.padding(16.dp)) }
-                return@LazyColumn
-            }
-            item {
-                Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
-                    Column(Modifier.padding(16.dp)) {
-                        if (maximum > 0) {
-                            MaterialEffectSlider("背景模糊半径", maximum * config.systemUiBlurFraction,
-                                0f..maximum.toFloat(), detents = listOf(SliderDetent(minOf(30, maximum).toFloat(), "${minOf(30, maximum)} px")), valueFormatter = ::formatSystemUiButtonBlurPx) {
-                                actions.setAppConfig(target.packageName, config.copy(systemUiBlurFraction =
-                                    io.github.offlineglass.hook.adapters.systemui.systemUiBlurFractionAtRadius(it, maximum)))
-                            }
-                            Text("0 关闭模糊；原生上限 $maximum px。松手后自动保存并生效。")
-                        } else Text("等待系统报告原生模糊上限，请先展开一次通知或控制中心。")
-                    }
-                }
-            }
-            item {
-                Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
-                    Column(Modifier.padding(16.dp)) {
-                        MaterialEffectSlider("背景缩放幅度", config.systemUiShadeBackgroundScalePercent.toFloat(),
-                            0f..100f, detents = listOf(SliderDetent(15f, "15%")), valueFormatter = { "${it.roundToInt()}%" }) {
-                            save(config.copy(systemUiShadeBackgroundScalePercent = it.roundToInt()))
-                        }
-                        MaterialEffectSlider("背景混色强度", config.systemUiShadeBackgroundBlendPercent.toFloat(),
-                            0f..100f, detents = listOf(SliderDetent(100f, "100%")), valueFormatter = { "${it.roundToInt()}%" }) {
-                            save(config.copy(systemUiShadeBackgroundBlendPercent = it.roundToInt()))
-                        }
-                        MaterialEffectSlider("液态玻璃折射强度", config.systemUiShadeGlassStrength * 100f, 0f..(GlassConfig.MAX_SHADE_STRENGTH * 100f), detents = listOf(SliderDetent(300f, "300%")), valueSuffix = "%") {
-                            actions.setAppConfig(target.packageName, config.copy(systemUiShadeGlassStrength = it / 100f))
-                        }
-                        MaterialEffectSlider("液态玻璃折射范围", config.systemUiShadeRefractionRange * 100f,
-                            0f..(GlassConfig.MAX_SHADE_RANGE * 100f), detents = listOf(SliderDetent(170f, "170%")), valueSuffix = "%") {
-                            save(config.copy(systemUiShadeRefractionRange = it / 100f))
-                        }
-                    }
-                }
-            }
-        }
-        return
-    }
-}
-
-@Composable
-private fun MaterialHomeParameters(
-    section: HomeParameterSection,
-    target: TargetSpec,
-    settings: ManagerSettings,
-    padding: PaddingValues,
-    actions: UiActions,
-) {
-    val config = settings.appConfigs[target.packageName] ?: settings.glass
-    if (section == HomeParameterSection.DOCK) {
-        HomeDockEditor(config, padding, actions, miuix = false)
-        return
-    }
-    val description = if (section == HomeParameterSection.MATERIAL && config.homeLiquidGlassEnabled)
-        HOME_MATERIAL_DESCRIPTION
-    else if (section == HomeParameterSection.MATERIAL && !config.homeLiquidGlassEnabled)
-        "按系统原有模糊强度的百分比调整。100% 保留原生效果。" else section.description
-    LazyColumn(
-        userScrollEnabled = LocalManagerSliderGesture.current?.active != true,
-        contentPadding = PaddingValues(
-            start = 16.dp, end = 16.dp,
-            top = padding.calculateTopPadding() + 12.dp,
-            bottom = padding.calculateBottomPadding() + 16.dp,
-        ),
-    ) {
-        item {
-            Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
-                Column(Modifier.padding(16.dp)) {
-                    when (section) {
-                        HomeParameterSection.DOCK -> Unit
-                        HomeParameterSection.FOLDERS_AND_WIDGETS -> {
-                            MaterialEffectSlider("大文件夹和小组件圆角大小", config.homeLargeFolderRadiusPercent, 0f..200f, valueSuffix = "%") {
-                                actions.setAppConfig(target.packageName, config.copy(homeLargeFolderRadiusPercent = it))
-                            }
-                            if (!config.homeLiquidGlassEnabled) MaterialEffectSlider(
-                                "负一屏小组件底色透明度",
-                                100f - config.homeWidgetTintStrength, 0f..100f, valueSuffix = "%",
-                                onChange = actions.setHomeWidgetTransparency,
-                            )
-                        }
-                        HomeParameterSection.MATERIAL -> if (!config.homeLiquidGlassEnabled) {
-                            HomeNativeParameters(config, actions, miuix = false)
-                        } else {
-                            MaterialEffectSlider("小组件透明度", (100f - config.homeWidgetTintStrength).coerceIn(60f, 100f), 60f..100f, valueSuffix = "%", onChange = actions.setHomeWidgetTransparency)
-                            MaterialEffectSlider("模糊半径", config.homeGlassBlurRadius, 0f..16f, detents = listOf(SliderDetent(0f, "0")), onChange = actions.setHomeGlassBlur)
-                            MaterialEffectSlider("折射强度", config.homeGlassRefractionPercent, 0f..GlassConfig.MAX_HOME_GLASS_REFRACTION_PERCENT, detents = listOf(SliderDetent(350f, "350%")), valueSuffix = "%") {
-                                actions.setAppConfig(target.packageName, config.copy(homeGlassRefractionPercent = it))
-                            }
-                        }
-                    }
-                    description?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun MaterialAppOverride(target: TargetSpec, settings: ManagerSettings, padding: PaddingValues, actions: UiActions,
     onNavigate: (String) -> Unit) {
     val context = LocalContext.current
@@ -1075,64 +714,11 @@ private fun MaterialAppOverride(target: TargetSpec, settings: ManagerSettings, p
                 }
             }
         }
-        if (target.key == "mi_home") {
-            item {
-                Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
-                    ListItem(
-                        headlineContent = { Text("长按菜单") },
-                        supportingContent = { Text("菜单模糊、底色与桌面背景效果") },
-                        trailingContent = { Text("›") },
-                        modifier = Modifier.clickable { onNavigate("mi_home/shortcut-menu") },
-                    )
-                }
-            }
-            item {
-                HomeMaterialMenu(settings, config, actions) { selected, open ->
-                    Card(onClick = open, modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
-                        ListItem(headlineContent = { Text("材质") }, supportingContent = { Text(selected) },
-                            trailingContent = { Icon(Icons.Filled.ChevronRight, null) })
-                    }
-                }
-            }
-            for (section in HomeParameterSection.entries) {
-                if (section == HomeParameterSection.MATERIAL && !config.homeLiquidGlassEnabled) continue
-                item(key = section.route) {
-                    Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            ListItem(
-                                headlineContent = { Text(section.title) },
-                                trailingContent = { Icon(Icons.Filled.ChevronRight, null) },
-                                modifier = Modifier.weight(1f).clickable { onNavigate(section.route) },
-                            )
-                            if (section == HomeParameterSection.DOCK) {
-                                Switch(checked = config.homeDockEnabled,
-                                    onCheckedChange = {
-                                        actions.setAppConfig(target.packageName, config.copy(homeDockEnabled = it))
-                                    })
-                                Spacer(Modifier.width(16.dp))
-                            }
-                        }
-                    }
-                }
-            }
-        }
         if (target.key == "apple_music" || target.key == "apple_classical") {
             item {
                 Card(modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
                     MaterialSwitchRow("经典玫红", "将应用强调色切换为 #FA2D48。", config.appleMusicClassicAccent) {
                         actions.setAppConfig(target.packageName, config.copy(appleMusicClassicAccent = it))
-                    }
-                }
-            }
-        }
-        if (target.key == "mi_health") {
-            item {
-                Card(modifier = Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) {
-                    MaterialSwitchRow("使用 iOS 底栏图标", "心形、跑步、手表、人物；关闭后恢复原图标。", config.miHealthIosIcons) {
-                        actions.setAppConfig(target.packageName, config.copy(miHealthIosIcons = it))
-                    }
-                    MaterialSwitchRow("精简我的页面", "隐藏会员、小习惯、运动健康周报、活力竞赛和健康问诊卡片。", config.miHealthSimplifyMine) {
-                        actions.setAppConfig(target.packageName, config.copy(miHealthSimplifyMine = it))
                     }
                 }
             }
@@ -1293,11 +879,7 @@ private fun MaterialAppOverride(target: TargetSpec, settings: ManagerSettings, p
                 }
             }
         }
-        if (target.key == "mi_market") {
-            item { Card(shape = MaterialTheme.shapes.extraLarge) {
-                Text(if (target.key == "mi_market") "请在应用商店设置中关闭视频广告页面" else "请在美团设置中关闭视频广告页面", modifier = Modifier.padding(20.dp))
-            } }
-        } else if (target.key == "wechat") {
+        if (target.key == "wechat") {
             item {
                 Card(shape = MaterialTheme.shapes.extraLarge) {
                     Text("为了保障正常功能使用，不支持关闭页面", modifier = Modifier.padding(20.dp))
@@ -1581,24 +1163,32 @@ internal fun MaterialEffectSlider(
 }
 
 @Composable
-private fun MaterialSettings(settings: ManagerSettings, padding: PaddingValues, actions: UiActions) {
+private fun MaterialSettings(
+    settings: ManagerSettings,
+    padding: PaddingValues,
+    actions: UiActions,
+    onOpenAbout: () -> Unit = {},
+) {
+    val cardShape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp)
     LazyColumn(
         userScrollEnabled = LocalManagerSliderGesture.current?.active != true,
+        modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             start = 16.dp,
             end = 16.dp,
             top = padding.calculateTopPadding() + 12.dp,
             bottom = padding.calculateBottomPadding() + 16.dp,
         ),
-        verticalArrangement = Arrangement.spacedBy(if (LocalDemoScene.current != null) 20.dp else 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            ManagerGroupHeading("外观与布局") {
-                Text("外观与布局", Modifier.padding(start = 16.dp, top = 2.dp), style = MaterialTheme.typography.titleMedium)
+            ManagerGroupHeading("界面") {
+                Text("界面", Modifier.padding(start = 16.dp, top = 2.dp), style = MaterialTheme.typography.titleMedium)
             }
-            Card(shape = managerMaterialShape()) {
+            Card(shape = cardShape) {
                 Column {
                     ManagerMaterialSettingsRow(settings, MaterialTheme.colorScheme.onSurface, actions::selectManagerMaterial)
+                    ManagerHonorGlassSwitchRow(settings, actions, materialStyle = true)
                     MaterialSwitchRow(
                         title = "顶部渐变模糊",
                         summary = "在已适配的页面，用渐变模糊替代顶部半透明渐变。",
@@ -1617,32 +1207,41 @@ private fun MaterialSettings(settings: ManagerSettings, padding: PaddingValues, 
                         checked = settings.outlineEnabled,
                         onChecked = actions.setOutlineEnabled,
                     )
+                    MaterialSwitchRow("动态配色", "从系统壁纸提取颜色。", settings.dynamicColor, onChecked = actions.setDynamicColor)
+                }
+            }
+        }
+        item {
+            ManagerGroupHeading("底栏") {
+                Text("底栏", Modifier.padding(start = 16.dp, top = 2.dp), style = MaterialTheme.typography.titleMedium)
+            }
+            Card(shape = cardShape) {
+                Column {
                     MaterialSwitchRow(
                         title = "底栏无字模式",
                         summary = "有图标和文字的底栏只显示图标，并垂直居中。",
                         checked = settings.glass.bottomBarIconOnly,
                         onChecked = { actions.setGlassConfig(settings.glass.copy(bottomBarIconOnly = it)) },
                     )
-                    MaterialSwitchRow("动态配色", "从系统壁纸提取颜色。", settings.dynamicColor, onChecked = actions.setDynamicColor)
-                    if (LocalDemoScene.current != null) Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(24.dp)) { MaterialBottomBarGeometrySliders(settings, actions) }
-                    else MaterialBottomBarGeometrySliders(settings, actions)
-                }
-            }
-        }
-        item {
-            ManagerGroupHeading("动画") {
-                Text("动画", Modifier.padding(start = 16.dp, top = 2.dp), style = MaterialTheme.typography.titleMedium)
-            }
-            Card(shape = MaterialTheme.shapes.extraLarge) {
-                Column {
                     MaterialSwitchRow(
                         title = "底栏自动折叠",
                         summary = "适配应用可在滑动或停留时自动折叠底栏。",
                         checked = settings.glass.feedScrollCollapse,
                         onChecked = { actions.setGlassConfig(settings.glass.copy(feedScrollCollapse = it)) },
                     )
-                    if (!settings.usesGlasmioControls) {
+                    if (LocalDemoScene.current != null) Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(24.dp)) { MaterialBottomBarGeometrySliders(settings, actions) }
+                    else MaterialBottomBarGeometrySliders(settings, actions)
+                }
+            }
+        }
+        if (!settings.usesGlasmioControls) {
+            item {
+                ManagerGroupHeading("动画") {
+                    Text("动画", Modifier.padding(start = 16.dp, top = 2.dp), style = MaterialTheme.typography.titleMedium)
+                }
+                Card(shape = cardShape) {
+                    Column {
                         MaterialSwitchRow(
                             title = "姿态动态效果",
                             summary = "随握持角度改变液态折射和阴影；关闭后使用静态效果。",
@@ -1670,7 +1269,7 @@ private fun MaterialSettings(settings: ManagerSettings, padding: PaddingValues, 
                 ManagerGroupHeading("材质参数") {
                     Text("材质参数", Modifier.padding(start = 16.dp, top = 2.dp), style = MaterialTheme.typography.titleMedium)
                 }
-                Card(shape = MaterialTheme.shapes.extraLarge) {
+                Card(shape = cardShape) {
                     Column(Modifier.padding(16.dp)) {
                         if (settings.usesGlasmioControls) {
                             MaterialGlasmioSliders(settings, actions)
@@ -1731,6 +1330,18 @@ private fun MaterialSettings(settings: ManagerSettings, padding: PaddingValues, 
                 }
             }
         }
+        item {
+            ManagerGroupHeading("关于") {
+                Text("关于", Modifier.padding(start = 16.dp, top = 2.dp), style = MaterialTheme.typography.titleMedium)
+            }
+            Card(onClick = onOpenAbout, modifier = Modifier.fillMaxWidth(), shape = cardShape) {
+                ListItem(
+                    headlineContent = { Text("关于") },
+                    supportingContent = { Text("版本 ${io.github.offlineglass.BuildConfig.VERSION_NAME} · 液态玻璃底栏模块") },
+                    trailingContent = { Icon(Icons.Filled.ChevronRight, null) },
+                )
+            }
+        }
     }
 }
 
@@ -1772,23 +1383,3 @@ private fun MaterialGlasmioSliders(settings: ManagerSettings, actions: UiActions
     }
 }
 
-@Composable
-private fun MaterialHomeMenuSettings(target: TargetSpec, settings: ManagerSettings, padding: PaddingValues, actions: UiActions) {
-    val config = settings.appConfigs[target.packageName] ?: settings.glass
-    LazyColumn(
-        userScrollEnabled = LocalManagerSliderGesture.current?.active != true,
-        modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = padding.calculateTopPadding() + 4.dp, bottom = padding.calculateBottomPadding() + 12.dp), verticalArrangement = Arrangement.spacedBy(if (LocalDemoScene.current != null) 20.dp else 12.dp)) { item { Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.extraLarge) { Column(Modifier.padding(16.dp)) {
-        MaterialEffectSlider(
-            title = "二级菜单模糊半径\n低值精细调节 · 默认 1.8 dp",
-            value = HomeMenuBlurControl.progressFromRadius(config.homeShortcutGlassBlurRadius), detents = listOf(SliderDetent(HomeMenuBlurControl.progressFromRadius(1.8f), "1.8 dp")),
-            range = 0f..1f,
-            valueFormatter = HomeMenuBlurControl::label,
-        ) { progress ->
-            actions.setAppConfig(target.packageName, config.copy(
-                homeShortcutGlassBlurRadius = HomeMenuBlurControl.radiusFromProgress(progress)))
-        }
-        MaterialEffectSlider("桌面背景动画模糊半径\n默认 10 dp", config.homeShortcutBlurRadius, 0f..100f, "${config.homeShortcutBlurRadius.toInt()} dp", detents = listOf(SliderDetent(10f, "10 dp")), valueSuffix = " dp") { actions.setAppConfig(target.packageName, config.copy(homeShortcutBlurRadius = it)) }
-        MaterialEffectSlider("菜单底色透明度\n跟随深浅色模式 · 100% 为完全透明", 100f - config.homeMenuTintOpacity, 0f..100f, "${(100f - config.homeMenuTintOpacity).toInt()}%", detents = listOf(SliderDetent(50f, "50%")), valueSuffix = "%") { actions.setAppConfig(target.packageName, config.copy(homeMenuTintOpacity = 100f - it)) }
-        MaterialEffectSlider("桌面背景压暗程度", config.homeMenuDimAmount, 0f..100f, "${config.homeMenuDimAmount.toInt()}%", detents = listOf(SliderDetent(50f, "50%")), valueSuffix = "%") { actions.setAppConfig(target.packageName, config.copy(homeMenuDimAmount = it)) }
-    } } } }
-}

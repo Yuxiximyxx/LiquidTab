@@ -87,7 +87,7 @@ internal fun ManagerCompactTopBar(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             fontSize = 32.sp,
-            fontWeight = FontWeight.Normal,
+            fontWeight = FontWeight.Bold,
         )
         trailingAction()
     }
