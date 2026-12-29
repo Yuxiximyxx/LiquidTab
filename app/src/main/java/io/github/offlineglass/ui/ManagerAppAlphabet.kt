@@ -47,10 +47,9 @@ internal data class ManagerAppSection(val letter: String?, val apps: List<Target
 internal fun managerAppSections(
     apps: List<TargetSpec>,
     appEnabled: Map<String, Boolean>,
-    insideHyperOs: Boolean,
+    insideHyperOs: Boolean = false,
 ): List<ManagerAppSection> {
-    val (pinned, ordinary) = apps.partition { it.key == HyperOsApps.route }
-    val (enabled, disabled) = ordinary.partition { appEnabled[it.packageName] != false }
+    val (enabled, disabled) = apps.partition { appEnabled[it.packageName] != false }
     if (insideHyperOs) return listOf(ManagerAppSection(null, enabled + disabled))
 
     val pinyin = Transliterator.getInstance("Han-Latin; Latin-ASCII")
@@ -61,7 +60,6 @@ internal fun managerAppSections(
         name.firstOrNull()?.takeIf { it in 'A'..'Z' }?.toString() ?: "#"
     }
     return buildList {
-        if (pinned.isNotEmpty()) add(ManagerAppSection(null, pinned))
         for ((letter, rows) in sections) {
             if (letter != "#") add(ManagerAppSection(letter, rows.map { it.second }))
         }
@@ -75,9 +73,6 @@ internal data class ManagerAppIndexEntry(val label: String, val itemIndex: Int)
 internal fun managerAppIndex(sections: List<ManagerAppSection>, leadingItems: Int): List<ManagerAppIndexEntry> =
     buildList {
         var item = leadingItems
-        if (sections.firstOrNull()?.apps?.firstOrNull()?.key == HyperOsApps.route) {
-            add(ManagerAppIndexEntry("↑", item))
-        }
         for (section in sections) {
             section.letter?.let { add(ManagerAppIndexEntry(it, item)) }
             item += section.apps.size

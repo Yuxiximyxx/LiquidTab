@@ -63,15 +63,6 @@ fun AppIcon(packageName: String, displayName: String, modifier: Modifier = Modif
             dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
             blendMode = BlendMode.DstIn)
     }
-    if (packageName == HyperOsApps.route) {
-        Image(
-            painter = painterResource(R.drawable.ic_xiaomi_hyperos),
-            contentDescription = displayName,
-            // The bundled 192 px artwork has a 4 px transparent border.
-            modifier = modifier.size(48.dp).scale(192f / 184f),
-        )
-        return
-    }
     val context = LocalContext.current
     var bitmap by remember(packageName) { mutableStateOf(AppIconCache.get(packageName)) }
     LaunchedEffect(packageName) {

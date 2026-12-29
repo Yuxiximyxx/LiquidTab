@@ -840,9 +840,7 @@ class GlassHostLayout internal constructor(
     private val isXhsTopGlass get() = xhsChannelGlass || xhsTopAction != null
 
     private fun wantsHonorGlassForConfig(cfg: GlassConfig): Boolean =
-        primaryNavigationHost &&
-            !isXhsTopGlass &&
-            !externalNavigationConfig &&
+        !externalNavigationConfig &&
             cfg.enabled &&
             cfg.honorGlassEnabled &&
             !cfg.solidBarEnabled &&
@@ -864,7 +862,7 @@ class GlassHostLayout internal constructor(
     internal fun dispatchXhsButton(event: MotionEvent): Boolean =
         xhsTopAction != null && useGlasmio && glasmio?.view?.dispatchTouchEvent(event) == true
     private val useGlasmio: Boolean get() = isGlasmioNavigation ||
-        (isXhsTopGlass && config.glassmioEnabled && config.liquidGlassEnabled && !config.solidBarEnabled)
+        (isXhsTopGlass && !wantsHonorGlass() && config.glassmioEnabled && config.liquidGlassEnabled && !config.solidBarEnabled)
     // The material is known before attachment, when sharedGlass is still null.
     private val usesSharedGlasmio: Boolean get() = !useGlasmio && !wantsHonorGlass() && config.glassmioEnabled &&
         config.liquidGlassEnabled && !config.solidBarEnabled &&
@@ -2833,7 +2831,7 @@ internal val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat(
         }
 
         super.onAttachedToWindow()
-        if (primaryNavigationHost && !isXhsTopGlass && !externalNavigationConfig &&
+        if (!externalNavigationConfig &&
             config.enabled && config.honorGlassEnabled && !config.solidBarEnabled &&
             !io.github.offlineglass.config.GlassMaterialMode.usesIndependentSettings(context.packageName) &&
             !io.github.offlineglass.honorglass.HonorGlassEngine.isCandidateDevice()
@@ -15147,11 +15145,33 @@ internal fun isDarkGlass(): Boolean {
         return mainRadius to 0f
     }
 
+    private fun canAttachHonorSibling(content: ViewGroup): Boolean {
+        if (content is android.widget.LinearLayout ||
+            content is android.widget.ScrollView ||
+            content is android.widget.HorizontalScrollView ||
+            content is android.widget.AdapterView<*> ||
+            content is android.widget.TableLayout ||
+            content is android.widget.GridLayout
+        ) return false
+        val clsName = content.javaClass.name
+        if (clsName.contains("RecyclerView") ||
+            clsName.contains("ViewPager") ||
+            clsName.contains("LinearLayout") ||
+            clsName.contains("ScrollView")
+        ) return false
+        return true
+    }
+
+    private fun isIndependentPopupWindow(): Boolean {
+        val lp = rootView?.layoutParams as? android.view.WindowManager.LayoutParams ?: return false
+        return lp.type >= android.view.WindowManager.LayoutParams.FIRST_SUB_WINDOW
+    }
+
     private fun createHonorSiblingLayoutParams(w: Int, h: Int, content: ViewGroup): ViewGroup.LayoutParams =
-        if (content is FrameLayout) {
-            FrameLayout.LayoutParams(w, h, android.view.Gravity.TOP or android.view.Gravity.START)
-        } else {
-            ViewGroup.LayoutParams(w, h)
+        when (content) {
+            is FrameLayout -> FrameLayout.LayoutParams(w, h, android.view.Gravity.TOP or android.view.Gravity.START)
+            is RelativeLayout -> RelativeLayout.LayoutParams(w, h)
+            else -> ViewGroup.LayoutParams(w, h)
         }
 
     private fun ensureHonorSiblingAttached(view: View, content: ViewGroup, w: Int, h: Int) {
@@ -15192,6 +15212,18 @@ internal fun isDarkGlass(): Boolean {
         }
         if (width <= 0 || height <= 0) return
         val content = parent as? ViewGroup ?: return
+        if (!canAttachHonorSibling(content) || isIndependentPopupWindow()) {
+            if (honorMainView != null || honorActionView != null || honorGlassActive || honorElevationOverridden) {
+                teardownHonorGlass()
+                if (isAttachedToWindow) {
+                    syncGlasmio()
+                    updateHostLayoutForConfig()
+                    configureGlassEffects()
+                    invalidate()
+                }
+            }
+            return
+        }
 
         try {
             val engine = io.github.offlineglass.honorglass.HonorGlassEngine.get(context)

@@ -133,11 +133,16 @@ internal fun ManagerStyleCard(
     }
     val palette = colors ?: CardDefaults.defaultColors()
     if (!LocalIosStyle.current) {
-        top.yukonga.miuix.kmp.basic.Card(modifier = feedbackModifier, colors = palette, content = cardContent)
+        top.yukonga.miuix.kmp.basic.Card(
+            modifier = feedbackModifier,
+            cornerRadius = 16.dp,
+            colors = palette,
+            content = cardContent,
+        )
     } else {
         // Exactly the shared bar's continuous path, not merely a round-rect.
         val smoothing = LocalIosSmoothing.current
-        val shape = if (LocalDemoScene.current != null) demoCardShape else remember(smoothing) { BottomBarSquircleShape(CornerSize(22.dp), smoothing) }
+        val shape = if (LocalDemoScene.current != null) demoCardShape else remember(smoothing) { BottomBarSquircleShape(CornerSize(16.dp), smoothing) }
         // Capture the full opaque card background separately from the controls.
         // Sampling a 6dp track leaves the enlarged glass thumb mostly outside
         // its source texture, producing black/transparent regions on press.
@@ -193,7 +198,7 @@ internal fun ManagerStyleSwitchPreference(
         )
     } else {
         Row(
-            Modifier.fillMaxWidth().toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
+            Modifier.fillMaxWidth().heightIn(min = 56.dp).toggleable(checked, enabled = enabled, role = Role.Switch, onValueChange = onChange)
                 .padding(horizontal = 16.dp, vertical = 14.dp).alpha(if (enabled) 1f else 0.4f),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),

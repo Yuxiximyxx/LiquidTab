@@ -58,9 +58,9 @@ data class TargetSpec(
 
 object AppCatalog {
     private val archivedKeys = setOf(
-        "mi_phone", "mi_calendar", "mi_notes",
-        "mi_messages", "hellobike",
-        "mi_file_manager", "mi_theme", "system_picker",
+        
+        "hellobike",
+        "system_picker",
         "qishui",
     )
     // Stable display order for supported targets. Dedicated adapters take precedence.

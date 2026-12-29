@@ -1,17 +1,21 @@
 package io.github.offlineglass.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.material3.Text
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import io.github.neoruaa.glasmio.preference.GlasmioPreferenceEntry
 import io.github.neoruaa.glasmio.core.*
 import io.github.neoruaa.glasmio.glass.GlasmioBackdropProvider
@@ -21,7 +25,7 @@ import io.github.neoruaa.glasmio.ui.*
 
 internal val LocalDemoScene = staticCompositionLocalOf<LayerBackdrop?> { null }
 private val LocalDemoThemeActive = staticCompositionLocalOf { false }
-internal val demoCardShape = com.kyant.capsule.ContinuousRoundedRectangle(26.dp)
+internal val demoCardShape = com.kyant.capsule.ContinuousRoundedRectangle(16.dp)
 
 @Composable
 internal fun DemoSurface(content: @Composable () -> Unit) {
@@ -149,21 +153,35 @@ internal fun DemoSlider(value: Float, onValueChange: (Float) -> Unit, onValueCha
 }
 
 @Composable
-internal fun managerInset() = if (LocalDemoScene.current != null) 16.dp else 12.dp
+internal fun managerInset() = 16.dp
 
 @Composable
 internal fun ManagerGroupHeading(title: String, standard: @Composable () -> Unit) {
-    if (LocalDemoScene.current == null) {
-        standard()
-        Spacer(Modifier.height(12.dp))
-        return
-    }
-    // The demo's Settings headings align 4 dp inside the card, in primary ink.
-    // The library's generic section title instead aligns with the inset row labels.
-    DemoSurface {
-        Text(managerText(title), style = IosTypography.body, fontWeight = FontWeight(590),
-            color = LocalGlassColors.current.content,
-            modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, bottom = 12.dp))
+    val accent = LocalManagerControlPrimary.current ?: MiuixTheme.colorScheme.primary
+    val ink = if (LocalDemoScene.current != null) LocalGlassColors.current.content
+        else MiuixTheme.colorScheme.onSurface
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .width(3.dp)
+                .height(14.dp)
+                .clip(RoundedCornerShape(1.5.dp))
+                .background(accent),
+        )
+        Text(
+            text = managerText(title),
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium,
+            color = ink,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

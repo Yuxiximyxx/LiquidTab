@@ -12,17 +12,12 @@ import io.github.offlineglass.hook.compat.callbacks.XC_LoadPackage
 import io.github.offlineglass.hook.adapters.amap.AmapAdapter
 import io.github.offlineglass.hook.adapters.hellobike.HelloBikeAdapter
 import io.github.offlineglass.hook.adapters.hongguo.HongguoAdapter
-import io.github.offlineglass.hook.adapters.mi_community.MiCommunityAdapter
 import io.github.offlineglass.hook.adapters.xhs.XhsAdapter
 import io.github.offlineglass.hook.adapters.douyin.DouyinAdapter
 import io.github.offlineglass.hook.adapters.bilibili_in.BilibiliInAdapter
 import io.github.offlineglass.hook.adapters.bilibili.BilibiliAdapter
 import io.github.offlineglass.hook.adapters.meituan.MeituanTakeoutAdapter
 import io.github.offlineglass.hook.adapters.meituan_main.MeituanMainAdapter
-import io.github.offlineglass.hook.adapters.mi_market.MiMarketAdapter
-import io.github.offlineglass.hook.adapters.mi_file_manager.FileManagerAdapter
-import io.github.offlineglass.hook.adapters.mi_health.MiHealthAdapter
-import io.github.offlineglass.hook.adapters.mihome.MiHomeAdapter
 import io.github.offlineglass.hook.adapters.netease.NeteaseAdapter
 import io.github.offlineglass.hook.adapters.pdd.PddAdapter
 import io.github.offlineglass.hook.adapters.taobao.TaobaoAdapter
@@ -805,21 +800,16 @@ internal object TargetAdapterRegistry {
         AmapAdapter,
         HelloBikeAdapter,
         HongguoAdapter,
-        MiCommunityAdapter,
         XhsAdapter,
         BilibiliAdapter,
         BilibiliInAdapter,
-        MiHealthAdapter,
-        MiHomeAdapter,
         MeituanTakeoutAdapter,
         MeituanMainAdapter,
-        FileManagerAdapter,
         TiebaAdapter,
         WeChatAdapter,
         io.github.offlineglass.hook.adapters.weread.WeReadAdapter,
         io.github.offlineglass.hook.adapters.fanqie.FanqieAdapter,
         WeiboAdapter,
-        MiMarketAdapter,
         YouTubeAdapter,
         TaobaoAdapter,
         JdAdapter,

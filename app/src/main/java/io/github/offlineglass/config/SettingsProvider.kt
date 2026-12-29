@@ -13,7 +13,6 @@ class SettingsProvider : ContentProvider() {
         // hooked application requests its configuration.
         context?.let {
             LocalSettings.applyFormalDefaultsOnce(it)
-            io.github.offlineglass.hook.adapters.mi_home.HomeRootController.ensureStarted(it)
         }
         return true
     }
@@ -45,95 +44,8 @@ class SettingsProvider : ContentProvider() {
         }
         val context = requireNotNull(context)
         if (io.github.offlineglass.BuildConfig.DEBUG && android.os.Binder.getCallingUid() == 2000 &&
-            method == "debug_verify_gesture_hint") {
-            return io.github.offlineglass.hook.adapters.systemui.GestureHintProbe.run(context)
-        }
-        if (io.github.offlineglass.BuildConfig.INCLUDE_SYSTEM_UI && method == ControlCenterBlueprint.REPORT)
-            return ControlCenterBlueprint.receiveOrder(context, extras)
-        if (io.github.offlineglass.BuildConfig.INCLUDE_SYSTEM_UI && method == ControlCenterBlueprint.CARD_LABEL_REPORT)
-            return ControlCenterBlueprint.receiveCardLabel(context, extras)
-        if (io.github.offlineglass.BuildConfig.INCLUDE_SYSTEM_UI && method == ControlCenterBlueprint.TILE_ICON_REPORT)
-            return ControlCenterBlueprint.receiveTileIcon(context, extras)
-        if (io.github.offlineglass.BuildConfig.INCLUDE_SYSTEM_UI && method == ControlCenterBlueprint.FUSION_MODE_REPORT)
-            return ControlCenterBlueprint.receiveFusionMode(context, extras)
-        if (io.github.offlineglass.BuildConfig.DEBUG && android.os.Binder.getCallingUid() == 2000 &&
-            method == "debug_verify_control_center_blueprint") {
-            val preview = ControlCenterBlueprint.read(context)
-            return Bundle().apply {
-                putInt("controls", preview?.snapshot?.controls?.size ?: 0)
-                putBoolean("currentTileOrder", preview?.currentTileOrder == true)
-                putInt("stackInputCases",
-                    io.github.offlineglass.hook.adapters.systemui.SystemUiControlStacks.verifyStackInput(context))
-                putBoolean("fusionSlider", io.github.offlineglass.BuildConfig.DEBUG_FUSION_TWO_ROWS)
-                for (count in -1..5) {
-                    val sample = GlassConfig(systemUiFusionPreviewCount = count, gestureHintAutoHide = false)
-                    val restored = GlassConfig.fromBundle(sample.toBundle("com.android.systemui"))
-                    check(restored.systemUiFusionPreviewCount == count.coerceIn(0, 4) && !restored.gestureHintAutoHide)
-                }
-                putInt("fusionPreviewCases", 7)
-                putInt("layoutCases", ControlCenterLayout.verify())
-                // Replay drops on a copy of the current editor layout, without saving any changes.
-                if (arg == "stack" && preview != null) {
-                    val raw = LocalSettings.configFor(context, "com.android.systemui").systemUiControlArrangement
-                    val saved = checkNotNull(ControlCenterArrangement.decode(raw))
-                    var board = saved.includeNativeTiles(preview.snapshot.controls.map { it.key })
-                    check(ControlCenterArrangement.decode(board.encode()) == board)
-                    putInt("syncedTiles", board.board.controls.size - saved.board.controls.size)
-                    val target = board.stacks.firstOrNull { it.members.size < ControlCenterStack.MAX_MEMBERS }
-                    if (target != null) {
-                        putInt("beforeDrop", target.members.size)
-                        val keys = board.visible.map { it.key }.filter(ControlCenterStack::accepts)
-                        for (key in keys.take(ControlCenterStack.MAX_MEMBERS - target.members.size)) {
-                            val merged = checkNotNull(board.stackWith(key, target.key))
-                            board = checkNotNull(ControlCenterArrangement.decode(merged.encode()))
-                            check(board.stack(target.key)?.members?.last()?.key == key)
-                        }
-                        putInt("afterDrop", board.stack(target.key)!!.members.size)
-                    }
-                }
-                putInt("stackDetailPlacementCases",
-                    io.github.offlineglass.hook.adapters.systemui.SystemUiControlStacks.verifyDetailPlacement(context))
-                putInt("stackChipMotionCases",
-                    io.github.offlineglass.hook.adapters.systemui.SystemUiControlStacks.Host.verifyChipMotion(context))
-                putInt("stackNetworkGlyphCases",
-                    io.github.offlineglass.hook.adapters.systemui.SystemUiStackArtwork.verifyNetworkGlyphs(context))
-            }
-        }
-        if (io.github.offlineglass.BuildConfig.DEBUG && android.os.Binder.getCallingUid() == 2000 &&
-            method == "debug_health_handoff_scope") {
-            return Bundle().apply { putString("scope", ModernSettingsBridge.healthScopeStatus()) }
-        }
-        if (io.github.offlineglass.BuildConfig.DEBUG && android.os.Binder.getCallingUid() == 2000 &&
-            method == "debug_verify_sidebar_material") {
-            return io.github.offlineglass.hook.adapters.securitycenter.SidebarMaterialProbe.run()
-        }
-        if (io.github.offlineglass.BuildConfig.DEBUG && android.os.Binder.getCallingUid() == 2000 &&
-            method == "debug_sidebar_scope") {
-            return Bundle().apply { putString("scope", ModernSettingsBridge.sidebarScopeStatus()) }
-        }
-        if (io.github.offlineglass.BuildConfig.DEBUG && android.os.Binder.getCallingUid() == 2000 &&
             method == "debug_facebook_scope") {
             return Bundle().apply { putString("scope", ModernSettingsBridge.facebookScopeStatus()) }
-        }
-        if (io.github.offlineglass.BuildConfig.DEBUG && android.os.Binder.getCallingUid() == 2000 &&
-            method == "debug_systemui_scope") {
-            return Bundle().apply {
-                putString("scope", ModernSettingsBridge.systemUiScopeStatus())
-                putString("deviceCenter", ModernSettingsBridge.deviceCenterScopeStatus())
-            }
-        }
-        if (method == io.github.offlineglass.hook.adapters.personalassistant.AssistantDesktopReturn.METHOD) {
-            return io.github.offlineglass.hook.adapters.mi_home.HomeNativeSettings.assistantDesktop(context)
-        }
-        val widgetHandoff = io.github.offlineglass.hook.adapters.personalassistant.AssistantStepHandoff
-        if (widgetHandoff.handles(method)) {
-            return widgetHandoff.receive(context, method, callingPackage, extras) ?: Bundle.EMPTY
-        }
-        if (method == io.github.offlineglass.hook.adapters.mi_home.HomeNativeSettings.METHOD) {
-            return io.github.offlineglass.hook.adapters.mi_home.HomeNativeSettings.acquire(context)
-        }
-        if (io.github.offlineglass.BuildConfig.INCLUDE_SYSTEM_UI && method == io.github.offlineglass.hook.adapters.systemui.SystemUiBlur.REPORT) {
-            return io.github.offlineglass.hook.adapters.systemui.SystemUiBlur.receiveReport(context, extras)
         }
         if(io.github.offlineglass.BuildConfig.DEBUG && method==io.github.offlineglass.hook.adapters.wechat.WeChatPreviewDiagnostics.REPORT) {
             val callers=context.packageManager.getPackagesForUid(android.os.Binder.getCallingUid()).orEmpty()
@@ -177,11 +89,6 @@ class SettingsProvider : ContentProvider() {
             return runCatching {
                 io.github.offlineglass.rendering.BlurEdgeProbe.run(java.io.File(context.filesDir, "blur-edge-probe"))
             }.getOrElse { Bundle().apply { putString("error", it.stackTraceToString()) } }
-        }
-        if (io.github.offlineglass.BuildConfig.DEBUG && android.os.Binder.getCallingUid() == 2000 &&
-            method == "debug_verify_systemui_glass") {
-            return runCatching { io.github.offlineglass.hook.adapters.systemui.SystemUiMaterial.verify(context) }
-                .getOrElse { Bundle().apply { putBoolean("passed", false); putString("error", it.stackTraceToString()) } }
         }
         if (io.github.offlineglass.BuildConfig.DEBUG && android.os.Binder.getCallingUid() == 2000 &&
             method == "debug_verify_posture_shaders") {
@@ -349,21 +256,6 @@ class SettingsProvider : ContentProvider() {
                     putString(ConfigContract.KEY_LAST_ACTIVE_PACKAGE, settings.lastActivePackage)
                     putLong(ConfigContract.KEY_LAST_ACTIVE_TIME, settings.lastActiveTime)
                 }
-            }
-
-            ConfigContract.METHOD_MI_MARKET_TAB_GET -> {
-                Bundle().apply {
-                    putBoolean(
-                        ConfigContract.KEY_MI_MARKET_TAB_ENABLED,
-                        LocalSettings.miMarketTabEnabled(context, arg.orEmpty()),
-                    )
-                }
-            }
-
-            ConfigContract.METHOD_MI_MARKET_TAB_SET -> {
-                val enabled = extras?.getBoolean(ConfigContract.KEY_MI_MARKET_TAB_ENABLED, true) ?: true
-                LocalSettings.setMiMarketTabEnabled(context, arg.orEmpty(), enabled)
-                Bundle.EMPTY
             }
 
             else -> super.call(method, arg, extras) ?: Bundle.EMPTY

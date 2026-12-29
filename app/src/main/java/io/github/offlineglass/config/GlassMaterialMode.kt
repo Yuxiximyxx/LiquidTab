@@ -12,8 +12,7 @@ internal enum class GlassMaterialMode {
             else -> CLEAR
         }
 
-        fun usesIndependentSettings(packageName: String): Boolean =
-            packageName == "com.miui.home" || packageName == "com.android.systemui"
+        fun usesIndependentSettings(packageName: String): Boolean = false
 
         /** Do not change adapter-owned calibration while in liquid mode. */
         fun forHost(raw: GlassConfig, adapted: GlassConfig, packageName: String): GlassConfig {
@@ -60,7 +59,6 @@ internal fun GlassConfig.materialDefaultsFor(packageName: String): GlassConfig {
         honorGlassEnabled = false,
         solidBarEnabled = independent.solidBarEnabled,
         blurRadius = independent.blurRadius,
-        systemUiExtraBlurRadius = independent.systemUiExtraBlurRadius,
     )
 }
 
