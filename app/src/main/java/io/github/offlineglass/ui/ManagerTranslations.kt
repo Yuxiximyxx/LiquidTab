@@ -193,6 +193,8 @@ internal object ManagerTranslations {
         "折射强度\n100% 原有强度 · 最高 200% · 不影响桌面" to "Refraction strength\n100% original · up to 200% · excludes launcher",
         "使用经典导航键" to "Use classic navigation buttons",
         "顶部渐变模糊" to "Top gradient blur",
+        "荣耀流光通透（原生玻璃）" to "Honor MagicOS native glass",
+        "仅荣耀 MagicOS 11 可用，加载失败自动回落原材质。" to "Honor MagicOS 11 only. Automatically falls back to the original material on failure.",
         "在已适配的页面，用渐变模糊替代顶部半透明渐变。" to "Replace the translucent top gradient with progressive blur on supported pages.",
         "底部渐变模糊" to "Bottom gradient blur",
         "模糊区域与状态栏等高。抖音、TikTok 和红果除外。" to "The blur matches the status bar height. Excludes Douyin, TikTok and Hongguo.",

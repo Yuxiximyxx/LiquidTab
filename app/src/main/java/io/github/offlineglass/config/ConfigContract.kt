@@ -161,6 +161,7 @@ object ConfigContract {
     const val METHOD_SPOTIFY_TABS = "spotify_native_tabs"
     const val METHOD_NETEASE_TABS = "netease_native_tabs"
     const val KEY_LIQUID_GLASS_ENABLED = "liquid_glass_enabled"
+    const val KEY_HONOR_GLASS_ENABLED = "honor_glass_enabled"
     const val KEY_BOTTOM_GRADIENT_BLUR_ENABLED = "bottom_gradient_blur_enabled"
     const val KEY_SOLID_BAR_ENABLED = "solid_bar_enabled"
     const val KEY_OUTLINE_ENABLED = "outline_enabled"

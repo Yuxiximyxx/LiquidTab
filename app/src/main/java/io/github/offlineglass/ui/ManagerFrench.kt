@@ -205,6 +205,8 @@ internal object ManagerFrench {
         "折射强度\n100% 原有强度 · 最高 200% · 不影响桌面" to "Intensité de réfraction\n100% normale · Max. 200% · Hors accueil",
         "使用经典导航键" to "Boutons de navigation classiques",
         "顶部渐变模糊" to "Flou progressif en haut",
+        "荣耀流光通透（原生玻璃）" to "Verre natif Honor MagicOS",
+        "仅荣耀 MagicOS 11 可用，加载失败自动回落原材质。" to "Honor MagicOS 11 uniquement. Revient automatiquement au matériau d’origine en cas d’échec.",
         "在已适配的页面，用渐变模糊替代顶部半透明渐变。" to "Remplace le dégradé translucide en haut par un flou progressif sur les pages compatibles.",
         "底部渐变模糊" to "Flou progressif en bas",
         "模糊区域与状态栏等高。抖音、TikTok 和红果除外。" to "Le flou a la hauteur de la barre d’état. Sauf dans Douyin, TikTok et Hongguo.",

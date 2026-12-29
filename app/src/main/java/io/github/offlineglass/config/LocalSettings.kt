@@ -29,6 +29,7 @@ data class ManagerSettings(
     val colorMode: ColorMode,
     val dynamicColor: Boolean,
     val liquidGlassEnabled: Boolean,
+    val honorGlassEnabled: Boolean = true,
     val bottomGradientBlurEnabled: Boolean,
     val solidBarEnabled: Boolean,
     val outlineEnabled: Boolean,
@@ -132,6 +133,7 @@ object LocalSettings {
     fun snapshot(context: Context, knownInstalledPackages: Set<String>? = null, knownVersions: Map<String, String>? = null): ManagerSettings {
         val p = prefs(context)
         val liquidGlassEnabled = p.getBoolean(ConfigContract.KEY_LIQUID_GLASS_ENABLED, true)
+        val honorGlassEnabled = p.getBoolean(ConfigContract.KEY_HONOR_GLASS_ENABLED, true)
         val solidBarEnabled = p.getBoolean(ConfigContract.KEY_SOLID_BAR_ENABLED, false)
         val rawGlobal = readConfig(p, GLOBAL, GlassConfig())
         val outlineEnabled = (liquidGlassEnabled && !solidBarEnabled && rawGlobal.glassmioEnabled) ||
@@ -139,6 +141,7 @@ object LocalSettings {
         val global = rawGlobal.normalized().copy(
             classicNavigation = rawGlobal.classicNavigation,
             liquidGlassEnabled = liquidGlassEnabled,
+            honorGlassEnabled = honorGlassEnabled,
             solidBarEnabled = solidBarEnabled,
             outlineEnabled = outlineEnabled,
         )
@@ -198,6 +201,7 @@ object LocalSettings {
                 darkAlpha = if (systemUi) value.darkAlpha else global.darkAlpha,
                 darkBarHighlightStrength = global.darkBarHighlightStrength,
                 highlightTransparency = global.highlightTransparency,
+                honorGlassEnabled = if (independentMaterial) false else honorGlassEnabled,
             ).normalized(target.packageName)
         }
         return ManagerSettings(
@@ -206,6 +210,7 @@ object LocalSettings {
             colorMode = ColorMode.fromValue(p.getString("color_mode", ColorMode.SYSTEM.value)),
             dynamicColor = p.getBoolean("dynamic_color", false),
             liquidGlassEnabled = liquidGlassEnabled,
+            honorGlassEnabled = honorGlassEnabled,
             solidBarEnabled = solidBarEnabled,
             outlineEnabled = outlineEnabled,
             bottomGradientBlurEnabled = global.bottomGradientBlurEnabled,
@@ -236,11 +241,13 @@ object LocalSettings {
         val p = prefs(context)
         val canonicalPackage = AppCatalog.forPackage(packageName)?.packageName ?: packageName
         val liquidGlassEnabled = p.getBoolean(ConfigContract.KEY_LIQUID_GLASS_ENABLED, true)
+        val honorGlassEnabled = p.getBoolean(ConfigContract.KEY_HONOR_GLASS_ENABLED, true)
         val solidBarEnabled = p.getBoolean(ConfigContract.KEY_SOLID_BAR_ENABLED, false)
         val outlineEnabled = p.getBoolean(ConfigContract.KEY_OUTLINE_ENABLED, true)
         val global = readConfig(p, GLOBAL, GlassConfig()).copy(
             classicNavigation = readConfig(p, GLOBAL, GlassConfig()).classicNavigation,
             liquidGlassEnabled = liquidGlassEnabled,
+            honorGlassEnabled = honorGlassEnabled,
             solidBarEnabled = solidBarEnabled,
             outlineEnabled = outlineEnabled,
         )
@@ -274,6 +281,7 @@ object LocalSettings {
             darkBarHighlightStrength = global.darkBarHighlightStrength,
             highlightTransparency = global.highlightTransparency,
             liquidGlassEnabled = if (independentMaterial) config.liquidGlassEnabled else liquidGlassEnabled,
+            honorGlassEnabled = if (independentMaterial) false else honorGlassEnabled,
             solidBarEnabled = if (independentMaterial) config.solidBarEnabled else solidBarEnabled,
             outlineEnabled = if (systemUi) config.outlineEnabled else outlineEnabled,
         ).normalized(canonicalPackage)
@@ -316,6 +324,9 @@ object LocalSettings {
             if (value) putBoolean(ConfigContract.KEY_SOLID_BAR_ENABLED, false)
             putBoolean(ConfigContract.KEY_LIQUID_GLASS_ENABLED, value)
         }
+
+    fun setHonorGlassEnabled(context: Context, value: Boolean) =
+        edit(context) { putBoolean(ConfigContract.KEY_HONOR_GLASS_ENABLED, value) }
 
     fun setFrostedGlassEnabled(context: Context, value: Boolean) {
         val p = prefs(context)
@@ -661,6 +672,7 @@ object LocalSettings {
         spotifyPremiumAvailable = p.getBoolean(prefix + ConfigContract.KEY_SPOTIFY_PREMIUM_AVAILABLE, defaults.spotifyPremiumAvailable),
         spotifyCreateCommand = p.getBoolean(prefix + ConfigContract.KEY_SPOTIFY_CREATE_COMMAND, false),
         liquidGlassEnabled = defaults.liquidGlassEnabled,
+        honorGlassEnabled = defaults.honorGlassEnabled,
         bottomGradientBlurEnabled = p.getBoolean(GLOBAL + ConfigContract.KEY_BOTTOM_GRADIENT_BLUR_ENABLED, false),
         solidBarEnabled = defaults.solidBarEnabled,
         outlineEnabled = defaults.outlineEnabled,

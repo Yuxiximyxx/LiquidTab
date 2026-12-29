@@ -815,19 +815,58 @@ class GlassHostLayout internal constructor(
         return (base and 0x00ffffff) or ((Color.alpha(base) * scale).roundToInt().coerceIn(0, 255) shl 24)
     }
 
+    // Honor MagicOS 11 native glass backdrop state (declared before packageConfig/config init).
+    private var rawAppliedConfig: GlassConfig = rawConfig
+    private var honorMainView: View? = null
+    private var honorActionView: View? = null
+    private var honorGlassActive: Boolean = false
+    private var honorGlassFailed: Boolean = false
+    private var honorMainAppliedMode: Int = -1
+    private var honorActionAppliedMode: Int = -1
+    private var honorMainLastRadiusPx: Float = -1f
+    private var honorActionLastRadiusPx: Float = -1f
+    private var honorElevationOverridden: Boolean = false
+    private var honorSavedElevation: Float = 0f
+    private var honorSavedTranslationZ: Float = 0f
+    private var honorFailureLogged: Boolean = false
+    private var honorSyncPending: Boolean = false
+    private val honorMainRectScratch = RectF()
+    private val honorActionRectScratch = RectF()
+
     private val isXhsBottomBar: Boolean
         get() = adjustsBottomBarMargins && followsBottomBarMaterial && targetAdapter?.key == "xhs"
-    internal val isGlasmioNavigation: Boolean get() = config.glassmioEnabled && isXhsBottomBar
     internal var xhsChannelGlass = false
     internal var xhsTopAction: View? = null
     private val isXhsTopGlass get() = xhsChannelGlass || xhsTopAction != null
+
+    private fun wantsHonorGlassForConfig(cfg: GlassConfig): Boolean =
+        primaryNavigationHost &&
+            !isXhsTopGlass &&
+            !externalNavigationConfig &&
+            cfg.enabled &&
+            cfg.honorGlassEnabled &&
+            !cfg.solidBarEnabled &&
+            !io.github.offlineglass.config.GlassMaterialMode.usesIndependentSettings(context.packageName) &&
+            !honorGlassFailed &&
+            io.github.offlineglass.honorglass.HonorGlassEngine.isCandidateDevice()
+
+    private fun wantsHonorGlass(): Boolean = wantsHonorGlassForConfig(config)
+
+    private fun honorGlassMode(): Int =
+        if (!config.liquidGlassEnabled && config.blurRadius > 0f) {
+            io.github.offlineglass.honorglass.HonorGlassEngine.MODE_FROSTED
+        } else {
+            io.github.offlineglass.honorglass.HonorGlassEngine.MODE_LIQUID
+        }
+
+    internal val isGlasmioNavigation: Boolean get() = config.glassmioEnabled && isXhsBottomBar && !wantsHonorGlass()
 
     internal fun dispatchXhsButton(event: MotionEvent): Boolean =
         xhsTopAction != null && useGlasmio && glasmio?.view?.dispatchTouchEvent(event) == true
     private val useGlasmio: Boolean get() = isGlasmioNavigation ||
         (isXhsTopGlass && config.glassmioEnabled && config.liquidGlassEnabled && !config.solidBarEnabled)
     // The material is known before attachment, when sharedGlass is still null.
-    private val usesSharedGlasmio: Boolean get() = !useGlasmio && config.glassmioEnabled &&
+    private val usesSharedGlasmio: Boolean get() = !useGlasmio && !wantsHonorGlass() && config.glassmioEnabled &&
         config.liquidGlassEnabled && !config.solidBarEnabled &&
         !io.github.offlineglass.config.GlassMaterialMode.usesIndependentSettings(context.packageName)
     private var glasmio: io.github.offlineglass.hook.adapters.xhs.XhsGlasmio? = null
@@ -1043,8 +1082,11 @@ class GlassHostLayout internal constructor(
         NavigationLabelLocalization.language = raw.managerLanguage
         // The Glasmio branch only needs the host for native actions and the raw scene.
         // Do not feed the saved LiquidTab appearance or gesture profile into that host.
-        if (raw.glassmioEnabled && raw.liquidGlassEnabled && !raw.solidBarEnabled && isXhsBottomBar) {
+        if (raw.glassmioEnabled && raw.liquidGlassEnabled && !raw.solidBarEnabled &&
+            isXhsBottomBar && !wantsHonorGlassForConfig(raw)
+        ) {
             return GlassConfig(enabled = raw.enabled, glassmioEnabled = true,
+                honorGlassEnabled = raw.honorGlassEnabled,
                 topGradientBlurEnabled = raw.topGradientBlurEnabled,
                 bottomGradientBlurEnabled = raw.bottomGradientBlurEnabled,
                 feedScrollCollapse = raw.feedScrollCollapse, bottomBarIconOnly = raw.bottomBarIconOnly,
@@ -2679,6 +2721,7 @@ internal val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat(
 
         suppressedOriginalChrome = chrome
 
+        rawAppliedConfig = rawConfig
         val updated = packageConfig(rawConfig)
 
         if (updated != config) applyLiveConfig(updated)
@@ -2700,6 +2743,8 @@ internal val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat(
         visibility = View.VISIBLE
 
         bringToFront()
+
+        if (wantsHonorGlass() || honorMainView != null) scheduleHonorGlassSync()
 
         post { logGeometryIfChanged("rebind") }
 
@@ -2788,6 +2833,14 @@ internal val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat(
         }
 
         super.onAttachedToWindow()
+        if (primaryNavigationHost && !isXhsTopGlass && !externalNavigationConfig &&
+            config.enabled && config.honorGlassEnabled && !config.solidBarEnabled &&
+            !io.github.offlineglass.config.GlassMaterialMode.usesIndependentSettings(context.packageName) &&
+            !io.github.offlineglass.honorglass.HonorGlassEngine.isCandidateDevice()
+        ) {
+            io.github.offlineglass.honorglass.HonorGlassEngine.logUnsupportedDeviceOnce()
+        }
+        if (wantsHonorGlass()) scheduleHonorGlassSync()
         if (useGlasmio || config.glassmioEnabled) syncGlasmio()
         if (useGlasmio) {
             updateHostLayoutForConfig()
@@ -3105,6 +3158,15 @@ internal val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat(
 
                 }
 
+                if (honorMainView != null || honorActionView != null) {
+                    syncHonorGlassTransforms()
+                    if (wantsHonorGlass() && (honorActionView != null) != ((adapterBarLayout()?.actionSize ?: 0f) > 0f)) {
+                        scheduleHonorGlassSync()
+                    }
+                } else if (wantsHonorGlass() && width > 0 && height > 0) {
+                    scheduleHonorGlassSync()
+                }
+
 
                 true
 
@@ -3201,6 +3263,7 @@ internal val touchSlop = ViewConfiguration.get(context).scaledTouchSlop.toFloat(
     }
 
     override fun onDetachedFromWindow() {
+        teardownHonorGlass()
         bottomEdge?.dispose()
         bottomEdge = null
         glasmio?.dispose()
@@ -4191,6 +4254,8 @@ internal fun syncOpticalVisibilityCompanions() {
 
         }
 
+        if (honorMainView != null || honorActionView != null) syncHonorGlassTransforms()
+
     }
 
 
@@ -4234,6 +4299,12 @@ internal fun syncOpticalVisibilityCompanions() {
         }
 
         requestQqStaticBackdropRefresh(64L)
+
+        if (honorMainView != null || honorActionView != null) {
+            syncHonorGlassTransforms()
+        } else if (wantsHonorGlass() && w > 0 && h > 0 && isAttachedToWindow) {
+            scheduleHonorGlassSync()
+        }
 
         logGeometryIfChanged("size")
 
@@ -4404,8 +4475,53 @@ internal fun syncOpticalVisibilityCompanions() {
 
         super.onLayout(changed, left, top, right, bottom)
 
+        if (honorMainView != null || honorActionView != null) {
+            syncHonorGlassTransforms()
+        } else if (wantsHonorGlass() && width > 0 && height > 0 && isAttachedToWindow) {
+            scheduleHonorGlassSync()
+        }
+
         if (changed) logGeometryIfChanged("layout")
 
+    }
+
+    override fun setVisibility(visibility: Int) {
+        super.setVisibility(visibility)
+        if (honorMainView != null || honorActionView != null) syncHonorGlassTransforms()
+    }
+
+    override fun setAlpha(alpha: Float) {
+        super.setAlpha(alpha)
+        if (honorMainView != null || honorActionView != null) syncHonorGlassTransforms()
+    }
+
+    override fun setTranslationX(translationX: Float) {
+        super.setTranslationX(translationX)
+        if (honorMainView != null || honorActionView != null) syncHonorGlassTransforms()
+    }
+
+    override fun setTranslationY(translationY: Float) {
+        super.setTranslationY(translationY)
+        if (honorMainView != null || honorActionView != null) syncHonorGlassTransforms()
+    }
+
+    override fun setScaleX(scaleX: Float) {
+        super.setScaleX(scaleX)
+        if (honorMainView != null || honorActionView != null) syncHonorGlassTransforms()
+    }
+
+    override fun setScaleY(scaleY: Float) {
+        super.setScaleY(scaleY)
+        if (honorMainView != null || honorActionView != null) syncHonorGlassTransforms()
+    }
+
+    override fun bringToFront() {
+        val content = parent as? ViewGroup
+        if (content != null) {
+            honorMainView?.takeIf { it.parent === content }?.bringToFront()
+            honorActionView?.takeIf { it.parent === content }?.bringToFront()
+        }
+        super.bringToFront()
     }
 
 
@@ -4471,6 +4587,9 @@ internal fun syncOpticalVisibilityCompanions() {
         // drawable in the adapter-owned mini-player maintenance path.
 
         sharedPanelVisible = appWantsHostPanel
+        if (honorMainView != null || honorActionView != null) {
+            syncHonorGlassTransforms()
+        }
         if (!appWantsHostPanel) {
 
             glassPerfRecord(perfT1 - perfT0, 0L)
@@ -4479,7 +4598,13 @@ internal fun syncOpticalVisibilityCompanions() {
 
         }
 
-        if (sharedGlass == null) drawGlassPanel(canvas, isDarkGlass())
+        if (sharedGlass == null) {
+            if (honorGlassActive) {
+                drawHonorActionTintOverlay(canvas)
+            } else {
+                drawGlassPanel(canvas, isDarkGlass())
+            }
+        }
 
         val perfT2 = System.nanoTime()
 
@@ -6164,6 +6289,11 @@ internal fun syncOpticalVisibilityCompanions() {
             return
         }
         rebuildBarPath()
+        if (honorMainView != null || honorActionView != null) {
+            syncHonorGlassTransforms()
+        } else if (wantsHonorGlass() && width > 0 && height > 0 && isAttachedToWindow) {
+            scheduleHonorGlassSync()
+        }
         if (compoundCollapseProgress == 0f && opticsConfiguredDuringCollapse) {
             configureGlassEffects()
         }
@@ -7439,10 +7569,33 @@ internal fun syncOpticalVisibilityCompanions() {
 
         val old = config
         val oldPanelLayout = adapterBarLayout()
+        rawAppliedConfig = updated
+        if (!old.honorGlassEnabled && updated.honorGlassEnabled &&
+            io.github.offlineglass.honorglass.HonorGlassEngine.peek()?.isPermanentlyDisabled != true
+        ) {
+            honorGlassFailed = false
+            honorFailureLogged = false
+        }
 
         config = packageConfig(updated)
         syncBottomEdge()
+        val honorToggleChanged = old.honorGlassEnabled != config.honorGlassEnabled ||
+            old.solidBarEnabled != config.solidBarEnabled ||
+            old.enabled != config.enabled ||
+            old.liquidGlassEnabled != config.liquidGlassEnabled ||
+            old.blurRadius != config.blurRadius
+        if (honorToggleChanged || old.detachedPublish != config.detachedPublish ||
+            old.barHeight != config.barHeight || old.cornerRadiusPercent != config.cornerRadiusPercent
+        ) {
+            if (!wantsHonorGlass()) {
+                teardownHonorGlass()
+            } else if (isAttachedToWindow) {
+                scheduleHonorGlassSync()
+            }
+        }
         if (old.glassmioEnabled != config.glassmioEnabled ||
+            old.honorGlassEnabled != config.honorGlassEnabled ||
+            old.solidBarEnabled != config.solidBarEnabled ||
             (config.glassmioEnabled && old.liquidGlassEnabled != config.liquidGlassEnabled)) {
             syncGlasmio()
             updateHostLayoutForConfig()
@@ -9732,7 +9885,8 @@ internal fun hasUsableBackdrop(): Boolean =
             if (adapterScene != null && child !== adapterScene &&
                 !(safeSceneViews != null && appNavigationState?.backdropSceneViewsAreDescendants == true)) continue
 
-            if (child === opticalSurfaceSurfaceView || child is io.github.offlineglass.hook.glasmio.BottomEdgeBlur) continue
+            if (child === opticalSurfaceSurfaceView || child === honorMainView ||
+                child === honorActionView || child is io.github.offlineglass.hook.glasmio.BottomEdgeBlur) continue
             // Generic sibling capture must not recursively sample another LiquidTab
             // surface (including an entire reconstructed top bar). Preserve explicitly
             // selected native subtrees and adapter-owned scene contracts.
@@ -12436,7 +12590,7 @@ internal fun drawOuterGlass(canvas: Canvas) {
         ) return
 
         val preparesWindowCapture = appNavigationState?.preparesOpticalSurfaceForWindowCapture() == true
-        val compositorEnabled = enabled && sharedGlass == null && !config.solidBarEnabled && config.backdropCapture &&
+        val compositorEnabled = enabled && sharedGlass == null && !honorGlassActive && !config.solidBarEnabled && config.backdropCapture &&
             (preparesWindowCapture || appNavigationState?.videoBackdrop()?.bitmap?.isRecycled == false) &&
             appNavigationState?.allowsOpticalSurfacePipeline() != false &&
             (targetAdapter?.keepsOpticalSurfaceDuringBarAnimation == true || !barVisibilityAnimating)
@@ -12881,12 +13035,13 @@ internal fun drawOuterGlass(canvas: Canvas) {
     private fun updateOpticalSurfaceNativeBlur(enabled: Boolean) {
 
         if (targetAdapter?.usesNativeOpticalBlur != true) return
+        val effectiveEnabled = enabled && !honorGlassActive
 
         // Disabling a never-created fallback must not allocate two invisible
         // hardware layers. Missing framework capabilities are stable per Class;
         // do not rediscover/throw on every promotion-page frame on other ROMs.
-        if (!enabled && opticalSurfaceNativeBlurView == null && opticalSurfaceNativeIndicatorView == null) return
-        if (enabled && !nativeBlurMethodsAvailable()) return
+        if (!effectiveEnabled && opticalSurfaceNativeBlurView == null && opticalSurfaceNativeIndicatorView == null) return
+        if (effectiveEnabled && !nativeBlurMethodsAvailable()) return
 
         val content = parent as? FrameLayout ?: return
 
@@ -13006,13 +13161,13 @@ internal fun drawOuterGlass(canvas: Canvas) {
             config.cornerRadiusPercent, density,
         ) { createRuntimeShader(ROUNDED_RECT_REFRACTION_SHADER, "adapter-native-outer-retry") }
 
-        if (enabled && !opticalSurfaceNativeBlurActive) {
+        if (effectiveEnabled && !opticalSurfaceNativeBlurActive) {
 
             opticalSurfaceNativeBlurActive = enableOpticalSurfaceNativeBlur(blur)
 
             blur.visibility = if (opticalSurfaceNativeBlurActive) View.VISIBLE else View.INVISIBLE
 
-        } else if (!enabled && opticalSurfaceNativeBlurActive) {
+        } else if (!effectiveEnabled && opticalSurfaceNativeBlurActive) {
 
             disableOpticalSurfaceNativeBlur(blur)
 
@@ -13022,7 +13177,7 @@ internal fun drawOuterGlass(canvas: Canvas) {
 
         }
 
-        if (enabled && opticalSurfaceNativeBlurActive && !opticalSurfaceNativeIndicatorActive) {
+        if (effectiveEnabled && opticalSurfaceNativeBlurActive && !opticalSurfaceNativeIndicatorActive) {
 
             opticalSurfaceNativeIndicatorActive = enableOpticalSurfaceNativeBlur(indicator, 0.62f)
 
@@ -13030,7 +13185,7 @@ internal fun drawOuterGlass(canvas: Canvas) {
 
                 if (opticalSurfaceNativeIndicatorActive) View.VISIBLE else View.INVISIBLE
 
-        } else if ((!enabled || !opticalSurfaceNativeBlurActive) && opticalSurfaceNativeIndicatorActive) {
+        } else if ((!effectiveEnabled || !opticalSurfaceNativeBlurActive) && opticalSurfaceNativeIndicatorActive) {
 
             disableOpticalSurfaceNativeBlur(indicator)
 
@@ -14436,6 +14591,7 @@ internal fun surfaceContainerColor(dark: Boolean): Int {
 
 
     private fun captureBackdrop(root: View) {
+        if (honorGlassActive) return
         // Check every software-capture entry, including the idle fallback.
         // GPU-only app images may throw while an otherwise ordinary View draws.
         if (appNavigationState?.requiresSampledBackdrop() == false ||
@@ -14510,13 +14666,13 @@ internal fun surfaceContainerColor(dark: Boolean): Int {
 
     private fun isOpticalSurfaceSelected(): Boolean =
 
-        sharedGlass == null && targetAdapter?.isOpticalSurfaceTab(selectedIndex) == true
+        sharedGlass == null && !honorGlassActive && targetAdapter?.isOpticalSurfaceTab(selectedIndex) == true
 
 
 
     private fun wantsRootSurfaceOpticalPipeline(): Boolean =
 
-        sharedGlass == null && (targetAdapter?.usesDirectOpticalBackdropMode == true || isOpticalSurfaceSelected() ||
+        sharedGlass == null && !honorGlassActive && (targetAdapter?.usesDirectOpticalBackdropMode == true || isOpticalSurfaceSelected() ||
 
             context.packageName == MEITUAN_TAKEOUT_PACKAGE)
 
@@ -14943,7 +15099,446 @@ internal fun isDarkGlass(): Boolean {
 
     private fun shouldUseNativeBackgroundBlur(): Boolean =
 
-        config.nativeBlur && !config.backdropCapture && !config.solidBarEnabled
+        !honorGlassActive && config.nativeBlur && !config.backdropCapture && !config.solidBarEnabled
+
+    private fun scheduleHonorGlassSync() {
+        if (honorSyncPending) return
+        honorSyncPending = true
+        post {
+            honorSyncPending = false
+            if (isAttachedToWindow) syncHonorGlassViews()
+        }
+    }
+
+    private fun computeHonorBarRects(layout: io.github.offlineglass.hook.adapters.AdapterBarLayout?): Pair<Float, Float> {
+        val w = width.toFloat().coerceAtLeast(1f)
+        val h = height.toFloat().coerceAtLeast(1f)
+        if (layout == null) {
+            honorMainRectScratch.set(0f, 0f, w, h)
+            honorActionRectScratch.setEmpty()
+            val mainRadius = outerCornerRadiusPx().coerceIn(0f, min(w, h) * 0.5f)
+            return mainRadius to 0f
+        }
+        val mainHeight = (layout.mainHeight ?: h).coerceAtLeast(1f)
+        val mainBottom = layout.mainBottomY(h)
+        honorMainRectScratch.set(
+            layout.mainLeft,
+            mainBottom - mainHeight,
+            layout.mainRight.coerceAtLeast(layout.mainLeft + 1f),
+            mainBottom,
+        )
+        val mainHalfExtent = min(honorMainRectScratch.width(), honorMainRectScratch.height()) * 0.5f
+        val mainRadius = if (compoundCircleProgress >= 1f) {
+            mainHalfExtent
+        } else {
+            outerCornerRadiusPx().coerceIn(0f, mainHalfExtent)
+        }
+        if (layout.actionSize > 0f) {
+            val actionBottom = layout.actionBottomY(h)
+            honorActionRectScratch.set(
+                layout.actionLeft,
+                actionBottom - layout.actionSize,
+                layout.actionLeft + layout.actionSize,
+                actionBottom,
+            )
+            return mainRadius to (layout.actionSize * 0.5f)
+        }
+        honorActionRectScratch.setEmpty()
+        return mainRadius to 0f
+    }
+
+    private fun createHonorSiblingLayoutParams(w: Int, h: Int, content: ViewGroup): ViewGroup.LayoutParams =
+        if (content is FrameLayout) {
+            FrameLayout.LayoutParams(w, h, android.view.Gravity.TOP or android.view.Gravity.START)
+        } else {
+            ViewGroup.LayoutParams(w, h)
+        }
+
+    private fun ensureHonorSiblingAttached(view: View, content: ViewGroup, w: Int, h: Int) {
+        val currentParent = view.parent
+        if (currentParent === content) {
+            val hostIdx = content.indexOfChild(this)
+            val viewIdx = content.indexOfChild(view)
+            if (hostIdx >= 0 && viewIdx > hostIdx) {
+                super.bringToFront()
+            }
+            return
+        }
+        if (currentParent is ViewGroup) {
+            currentParent.removeView(view)
+        }
+        val hostIndex = content.indexOfChild(this).coerceAtLeast(0)
+        content.addView(view, hostIndex, createHonorSiblingLayoutParams(w, h, content))
+    }
+
+    private fun syncHonorGlassViews() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            scheduleHonorGlassSync()
+            return
+        }
+        if (!isAttachedToWindow || !wantsHonorGlass()) {
+            val hadHonor = honorMainView != null || honorActionView != null ||
+                honorGlassActive || honorElevationOverridden
+            if (hadHonor) {
+                teardownHonorGlass()
+                if (isAttachedToWindow) {
+                    syncGlasmio()
+                    updateHostLayoutForConfig()
+                    configureGlassEffects()
+                    invalidate()
+                }
+            }
+            return
+        }
+        if (width <= 0 || height <= 0) return
+        val content = parent as? ViewGroup ?: return
+
+        try {
+            val engine = io.github.offlineglass.honorglass.HonorGlassEngine.get(context)
+            if (!engine.isLoaded) {
+                failHonorGlass("SDK unavailable: ${engine.lastError}", null)
+                return
+            }
+
+            val layout = adapterBarLayout()
+            val (mainRadius, actionRadius) = computeHonorBarRects(layout)
+            val mainW = honorMainRectScratch.width().roundToInt().coerceAtLeast(1)
+            val mainH = honorMainRectScratch.height().roundToInt().coerceAtLeast(1)
+            val mode = honorGlassMode()
+
+            var mainView = honorMainView
+            if (mainView == null) {
+                mainView = engine.createLayout(context, mainRadius)
+                if (mainView == null) {
+                    failHonorGlass("createLayout(main) returned null: ${engine.lastError}", null)
+                    return
+                }
+                mainView.isClickable = false
+                mainView.isFocusable = false
+                mainView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                mainView.visibility = View.INVISIBLE
+                honorMainView = mainView
+                honorMainAppliedMode = -1
+                honorMainLastRadiusPx = -1f
+            }
+            ensureHonorSiblingAttached(mainView, content, mainW, mainH)
+            if (!mainView.isAttachedToWindow) {
+                scheduleHonorGlassSync()
+                return
+            }
+            if (honorMainAppliedMode != mode) {
+                val applied = engine.apply(
+                    view = mainView,
+                    mode = mode,
+                    cornerRadiusPx = mainRadius,
+                    interactive = true,
+                    followMaterial = false,
+                    selectedMaterial = false,
+                    clickable = false,
+                )
+                if (!applied) {
+                    failHonorGlass("apply(main) returned false: ${engine.lastError}", null)
+                    return
+                }
+                honorMainAppliedMode = mode
+                honorMainLastRadiusPx = mainRadius
+            } else if (abs(mainRadius - honorMainLastRadiusPx) >= 0.5f) {
+                engine.setCornerRadius(mainView, mainRadius, true)
+                honorMainLastRadiusPx = mainRadius
+            }
+
+            val wantAction = layout != null && layout.actionSize > 0f && !honorActionRectScratch.isEmpty
+            if (wantAction) {
+                val actionW = honorActionRectScratch.width().roundToInt().coerceAtLeast(1)
+                val actionH = honorActionRectScratch.height().roundToInt().coerceAtLeast(1)
+                var actionView = honorActionView
+                if (actionView == null) {
+                    actionView = engine.createLayout(context, actionRadius)
+                    if (actionView == null) {
+                        failHonorGlass("createLayout(action) returned null: ${engine.lastError}", null)
+                        return
+                    }
+                    actionView.isClickable = false
+                    actionView.isFocusable = false
+                    actionView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                    actionView.visibility = View.INVISIBLE
+                    honorActionView = actionView
+                    honorActionAppliedMode = -1
+                    honorActionLastRadiusPx = -1f
+                }
+                ensureHonorSiblingAttached(actionView, content, actionW, actionH)
+                if (!actionView.isAttachedToWindow) {
+                    scheduleHonorGlassSync()
+                    return
+                }
+                if (honorActionAppliedMode != mode) {
+                    val applied = engine.apply(
+                        view = actionView,
+                        mode = mode,
+                        cornerRadiusPx = actionRadius,
+                        interactive = true,
+                        followMaterial = false,
+                        selectedMaterial = false,
+                        clickable = false,
+                    )
+                    if (!applied) {
+                        failHonorGlass("apply(action) returned false: ${engine.lastError}", null)
+                        return
+                    }
+                    honorActionAppliedMode = mode
+                    honorActionLastRadiusPx = actionRadius
+                } else if (abs(actionRadius - honorActionLastRadiusPx) >= 0.5f) {
+                    engine.setCornerRadius(actionView, actionRadius, true)
+                    honorActionLastRadiusPx = actionRadius
+                }
+            } else {
+                removeHonorActionView()
+            }
+
+            val newlyActivated = !honorGlassActive
+            honorGlassActive = true
+            suppressHostElevationForHonorGlass()
+            if (newlyActivated) {
+                if (sharedGlass != null || glasmio != null) syncGlasmio()
+                if (nativeBlurActive) {
+                    disableMiuiBackgroundBlur()
+                    nativeBlurActive = false
+                }
+                if (opticalSurfaceSurfacePipelineActive) updateOpticalSurfaceSurfaceRenderer(false)
+                if (opticalSurfaceNativeBlurActive) updateOpticalSurfaceNativeBlur(false)
+                invalidate()
+            }
+            syncHonorGlassTransforms()
+        } catch (t: Throwable) {
+            failHonorGlass("sync failed", t)
+        }
+    }
+
+    private fun syncHonorGlassTransforms() {
+        val mainView = honorMainView
+        val actionView = honorActionView
+        if (mainView == null && actionView == null) return
+        if (!isAttachedToWindow || !honorGlassActive || width <= 0 || height <= 0) {
+            mainView?.visibility = View.GONE
+            actionView?.visibility = View.GONE
+            return
+        }
+        try {
+            val layout = adapterBarLayout()
+            val (mainRadius, actionRadius) = computeHonorBarRects(layout)
+            val appChromeFade = (appNavigationState?.hostChromeAlpha(this, selectedIndex) ?: 1f).coerceIn(0f, 1f)
+            val effectiveAlpha = (alpha * appChromeFade).coerceIn(0f, 1f)
+            val show = visibility == View.VISIBLE && sharedPanelVisible && effectiveAlpha > 0.001f
+            val hostPivotX = pivotX
+            val hostPivotY = pivotY
+            val hostTotalZ = elevation + translationZ
+            val panelScaleX = 1f + (outerPanelScale - 1f) * (if (followsBottomBarMaterial) 0.65f else 1f)
+            val mainLocalTx = if (layout != null) panelFollowOffset(layout.mainWidth) else 0f
+            val engine = io.github.offlineglass.honorglass.HonorGlassEngine.peek()
+
+            if (mainView != null) {
+                applyHonorViewTransform(
+                    view = mainView,
+                    rect = honorMainRectScratch,
+                    localTx = mainLocalTx,
+                    localScaleX = panelScaleX,
+                    localScaleY = outerPanelScale,
+                    hostPivotX = hostPivotX,
+                    hostPivotY = hostPivotY,
+                    hostTotalZ = hostTotalZ,
+                    effectiveAlpha = effectiveAlpha,
+                    visible = show && !honorMainRectScratch.isEmpty,
+                )
+                if (show && engine != null && abs(mainRadius - honorMainLastRadiusPx) >= 0.5f) {
+                    engine.setCornerRadius(mainView, mainRadius, true)
+                    honorMainLastRadiusPx = mainRadius
+                }
+            }
+
+            if (actionView != null) {
+                val showAction = show && layout != null && layout.actionSize > 0f && !honorActionRectScratch.isEmpty
+                if (showAction) {
+                    val actionScale = 1f + 0.08f * (appNavigationState?.actionButtonPressProgress() ?: 0f)
+                    applyHonorViewTransform(
+                        view = actionView,
+                        rect = honorActionRectScratch,
+                        localTx = 0f,
+                        localScaleX = actionScale,
+                        localScaleY = actionScale,
+                        hostPivotX = hostPivotX,
+                        hostPivotY = hostPivotY,
+                        hostTotalZ = hostTotalZ,
+                        effectiveAlpha = effectiveAlpha,
+                        visible = true,
+                    )
+                    if (engine != null && abs(actionRadius - honorActionLastRadiusPx) >= 0.5f) {
+                        engine.setCornerRadius(actionView, actionRadius, true)
+                        honorActionLastRadiusPx = actionRadius
+                    }
+                } else if (actionView.visibility != View.GONE) {
+                    actionView.visibility = View.GONE
+                }
+            }
+        } catch (t: Throwable) {
+            failHonorGlass("transform sync failed", t)
+        }
+    }
+
+    private fun applyHonorViewTransform(
+        view: View,
+        rect: RectF,
+        localTx: Float,
+        localScaleX: Float,
+        localScaleY: Float,
+        hostPivotX: Float,
+        hostPivotY: Float,
+        hostTotalZ: Float,
+        effectiveAlpha: Float,
+        visible: Boolean,
+    ) {
+        if (!visible) {
+            if (view.visibility != View.GONE) view.visibility = View.GONE
+            return
+        }
+        val targetW = rect.width().roundToInt().coerceAtLeast(1)
+        val targetH = rect.height().roundToInt().coerceAtLeast(1)
+        val lp = view.layoutParams
+        if (lp != null && (lp.width != targetW || lp.height != targetH)) {
+            lp.width = targetW
+            lp.height = targetH
+            view.layoutParams = lp
+        }
+        val cx = rect.centerX() + localTx
+        val cy = rect.centerY()
+        val parentCenterX = left + hostPivotX + (cx - hostPivotX) * scaleX + translationX
+        val parentCenterY = top + hostPivotY + (cy - hostPivotY) * scaleY + translationY
+        view.pivotX = targetW * 0.5f
+        view.pivotY = targetH * 0.5f
+        view.x = parentCenterX - targetW * 0.5f
+        view.y = parentCenterY - targetH * 0.5f
+        view.scaleX = scaleX * localScaleX
+        view.scaleY = scaleY * localScaleY
+        view.alpha = effectiveAlpha
+        if (view.elevation != 0f) view.elevation = 0f
+        if (view.translationZ != hostTotalZ) view.translationZ = hostTotalZ
+        if (view.visibility != View.VISIBLE) view.visibility = View.VISIBLE
+    }
+
+    private fun drawHonorActionTintOverlay(canvas: Canvas) {
+        val layout = adapterBarLayout() ?: return
+        if (layout.actionSize <= 0f || honorActionView == null) return
+        val actionColor = layout.actionFillColor ?: return
+        val isExiting = barVisibilityAnimating && !barVisibilityTarget
+        if (isExiting && alpha <= 0.7f) return
+        val appChromeFade = (appNavigationState?.hostChromeAlpha(this, selectedIndex) ?: 1f).coerceIn(0f, 1f)
+        if (appChromeFade <= 0.001f) return
+        val styledFill = if (layout.actionFillUsesOnlySurfaceOpacity) {
+            (actionColor and 0x00ffffff) or (Color.alpha(surfaceContainerColor(false)) shl 24)
+        } else {
+            adapterSurfaceOpacity(
+                androidx.core.graphics.ColorUtils.blendARGB(
+                    actionColor,
+                    Color.WHITE,
+                    0.25f * (appNavigationState?.actionButtonPressProgress() ?: 0f),
+                ),
+            )
+        }
+        val baseAlpha = Color.alpha(styledFill)
+        if (baseAlpha <= 0) return
+        val effectiveAlpha = (baseAlpha * appChromeFade).roundToInt().coerceIn(0, 255)
+        fillPaint.color = (styledFill and 0x00ffffff) or (effectiveAlpha shl 24)
+        val actionScale = 1f + 0.08f * (appNavigationState?.actionButtonPressProgress() ?: 0f)
+        canvas.save()
+        canvas.scale(actionScale, actionScale, compoundActionRect.centerX(), compoundActionRect.centerY())
+        canvas.drawOval(compoundActionRect, fillPaint)
+        canvas.restore()
+    }
+
+    private fun suppressHostElevationForHonorGlass() {
+        if (!honorElevationOverridden && elevation > 0f) {
+            honorSavedElevation = elevation
+            honorSavedTranslationZ = translationZ
+            val totalZ = elevation + translationZ
+            elevation = 0f
+            translationZ = totalZ
+            honorElevationOverridden = true
+        }
+    }
+
+    private fun restoreHostElevationAfterHonorGlass() {
+        if (honorElevationOverridden) {
+            elevation = honorSavedElevation
+            translationZ = honorSavedTranslationZ
+            honorElevationOverridden = false
+        }
+    }
+
+    private fun removeHonorActionView() {
+        val action = honorActionView ?: return
+        try {
+            io.github.offlineglass.honorglass.HonorGlassEngine.peek()?.clearEffect(action)
+        } catch (_: Throwable) {
+        }
+        action.visibility = View.GONE
+        removeCompanionAfterDetach(action)
+        honorActionView = null
+        honorActionAppliedMode = -1
+        honorActionLastRadiusPx = -1f
+    }
+
+    private fun teardownHonorGlass() {
+        honorSyncPending = false
+        val engine = io.github.offlineglass.honorglass.HonorGlassEngine.peek()
+        honorMainView?.let { view ->
+            try {
+                engine?.clearEffect(view)
+            } catch (_: Throwable) {
+            }
+            view.visibility = View.GONE
+            try {
+                removeCompanionAfterDetach(view)
+            } catch (_: Throwable) {
+            }
+        }
+        honorActionView?.let { view ->
+            try {
+                engine?.clearEffect(view)
+            } catch (_: Throwable) {
+            }
+            view.visibility = View.GONE
+            try {
+                removeCompanionAfterDetach(view)
+            } catch (_: Throwable) {
+            }
+        }
+        honorMainView = null
+        honorActionView = null
+        honorGlassActive = false
+        honorMainAppliedMode = -1
+        honorActionAppliedMode = -1
+        honorMainLastRadiusPx = -1f
+        honorActionLastRadiusPx = -1f
+        restoreHostElevationAfterHonorGlass()
+    }
+
+    private fun failHonorGlass(reason: String, error: Throwable?) {
+        honorGlassFailed = true
+        if (!honorFailureLogged) {
+            honorFailureLogged = true
+            io.github.offlineglass.honorglass.HonorGlassEngine.logFailureOnce(
+                "Host fallback (${context.packageName}): $reason",
+                error,
+            )
+        }
+        teardownHonorGlass()
+        config = packageConfig(rawAppliedConfig)
+        if (isAttachedToWindow) {
+            syncGlasmio()
+            updateHostLayoutForConfig()
+            configureGlassEffects()
+            invalidate()
+        }
+    }
 
 
 

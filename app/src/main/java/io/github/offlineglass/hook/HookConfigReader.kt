@@ -245,10 +245,10 @@ object HookConfigReader {
             it.packageName == packageName && now - it.time < PROVIDER_FAILURE_BACKOFF_MS
         }?.let { return it.config }
         val value = readThroughLsposed(packageName, commitStartup = true) ?: pushedConfig(packageName)
-            ?: GlassConfig(enabled = false, liquidGlassEnabled = false)
+            ?: GlassConfig(enabled = false, liquidGlassEnabled = false, honorGlassEnabled = false)
         XposedBridge.log(
             "[OfflineGlass][CfgDiag] lsposed read for $packageName: blur=${value.blurRadius} " +
-                "liquid=${value.liquidGlassEnabled} enabled=${value.enabled}",
+                "liquid=${value.liquidGlassEnabled} honor=${value.honorGlassEnabled} enabled=${value.enabled}",
         )
         fallbackCache = Cached(packageName, value, now)
         return value
@@ -311,9 +311,11 @@ object HookConfigReader {
             if (commitStartup) startupPreferenceStatus = "incomplete-global-settings revision=$revision"
             return@runCatching null
         }
+        val honorGlassEnabled = p.getBoolean(ConfigContract.KEY_HONOR_GLASS_ENABLED, true)
         val global = readConfig(p, GLOBAL, GlassConfig())
             .copy(
                 liquidGlassEnabled = p.getBoolean(ConfigContract.KEY_LIQUID_GLASS_ENABLED, true),
+                honorGlassEnabled = honorGlassEnabled,
                 solidBarEnabled = p.getBoolean(ConfigContract.KEY_SOLID_BAR_ENABLED, false),
                 outlineEnabled = p.getBoolean(ConfigContract.KEY_OUTLINE_ENABLED, true),
             )
@@ -355,6 +357,7 @@ object HookConfigReader {
             darkAlpha = if (systemUi) config.darkAlpha else global.darkAlpha,
             darkBarHighlightStrength = global.darkBarHighlightStrength,
             highlightTransparency = global.highlightTransparency,
+            honorGlassEnabled = if (independentMaterial) false else honorGlassEnabled,
         ).normalized(canonicalPackage)
         val value = if (canonicalPackage == io.github.offlineglass.hook.adapters.personalassistant.AssistantGlass.PACKAGE) {
             val desktop = DESKTOP_WIDGET_SETTINGS_PACKAGE
@@ -481,6 +484,7 @@ object HookConfigReader {
         spotifyPremiumAvailable = p.getBoolean(prefix + ConfigContract.KEY_SPOTIFY_PREMIUM_AVAILABLE, defaults.spotifyPremiumAvailable),
         spotifyCreateCommand = p.getBoolean(prefix + ConfigContract.KEY_SPOTIFY_CREATE_COMMAND, false),
         liquidGlassEnabled = defaults.liquidGlassEnabled,
+        honorGlassEnabled = defaults.honorGlassEnabled,
         bottomGradientBlurEnabled = p.getBoolean(GLOBAL + ConfigContract.KEY_BOTTOM_GRADIENT_BLUR_ENABLED, false),
         solidBarEnabled = defaults.solidBarEnabled,
         outlineEnabled = defaults.outlineEnabled,

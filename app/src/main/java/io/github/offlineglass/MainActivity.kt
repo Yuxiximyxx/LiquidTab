@@ -85,6 +85,7 @@ class MainActivity : ComponentActivity() {
         setDynamicColor = { LocalSettings.setDynamicColor(this, it); refresh() },
         selectGlassmio = { LocalSettings.setLiquidGlassEnabled(this, true, glassmio = true); refresh() },
         setLiquidGlassEnabled = { LocalSettings.setLiquidGlassEnabled(this, it); refresh() },
+        setHonorGlassEnabled = { LocalSettings.setHonorGlassEnabled(this, it); refresh() },
         setFrostedGlassEnabled = { LocalSettings.setFrostedGlassEnabled(this, it); refresh() },
 
         setSolidBarEnabled = { LocalSettings.setSolidBarEnabled(this, it); refresh() },

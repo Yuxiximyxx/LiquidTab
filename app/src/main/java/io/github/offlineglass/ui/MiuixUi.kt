@@ -1468,6 +1468,7 @@ private fun MiuixSettings(settings: ManagerSettings, padding: PaddingValues, act
             }
             Card(Modifier.fillMaxWidth(), allowTilt = false) {
                 ManagerMaterialSettingsRow(settings, MiuixTheme.colorScheme.onSurface, actions::selectManagerMaterial)
+                ManagerHonorGlassSwitchRow(settings, actions, materialStyle = false)
                 SwitchPreference(
                     title = "顶部渐变模糊",
                     summary = "在已适配的页面，用渐变模糊替代顶部半透明渐变。",

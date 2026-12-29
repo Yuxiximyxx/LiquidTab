@@ -144,6 +144,8 @@ data class GlassConfig(
     val spotifyCreateCommand: Boolean = false,
     /** Global optical-effect gate. Navigation, blur and touch routing stay active. */
     val liquidGlassEnabled: Boolean = true,
+    /** Native Honor MagicOS 11 transparency glass backdrop (primary bottom bar only). */
+    val honorGlassEnabled: Boolean = true,
     val glassmioEnabled: Boolean = false,
     /** Global gate for page-bottom progressive blur veils. */
     val bottomGradientBlurEnabled: Boolean = false,
@@ -450,6 +452,7 @@ data class GlassConfig(
         putBoolean(ConfigContract.KEY_SPOTIFY_CREATE_COMMAND, value.spotifyCreateCommand)
         putBoolean(ConfigContract.KEY_GLASSMIO, value.glassmioEnabled)
         putBoolean(ConfigContract.KEY_LIQUID_GLASS_ENABLED, value.liquidGlassEnabled)
+        putBoolean(ConfigContract.KEY_HONOR_GLASS_ENABLED, value.honorGlassEnabled)
         putBoolean(ConfigContract.KEY_BOTTOM_GRADIENT_BLUR_ENABLED, value.bottomGradientBlurEnabled)
         putBoolean(ConfigContract.KEY_SOLID_BAR_ENABLED, value.solidBarEnabled)
         putBoolean(ConfigContract.KEY_OUTLINE_ENABLED, value.outlineEnabled)
@@ -622,6 +625,7 @@ data class GlassConfig(
                 spotifyCreateCommand = bundle.getBoolean(ConfigContract.KEY_SPOTIFY_CREATE_COMMAND, false),
                 glassmioEnabled = bundle.getBoolean(ConfigContract.KEY_GLASSMIO, false),
                 liquidGlassEnabled = bundle.getBoolean(ConfigContract.KEY_LIQUID_GLASS_ENABLED, true),
+                honorGlassEnabled = bundle.getBoolean(ConfigContract.KEY_HONOR_GLASS_ENABLED, true),
                 bottomGradientBlurEnabled = bundle.getBoolean(ConfigContract.KEY_BOTTOM_GRADIENT_BLUR_ENABLED, false),
                 solidBarEnabled = bundle.getBoolean(ConfigContract.KEY_SOLID_BAR_ENABLED, false),
                 outlineEnabled = bundle.getBoolean(ConfigContract.KEY_OUTLINE_ENABLED, true),

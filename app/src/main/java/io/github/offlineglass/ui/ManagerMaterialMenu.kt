@@ -68,6 +68,32 @@ internal fun managerMaterialShape(): BottomBarSquircleShape {
     return remember(smoothing) { BottomBarSquircleShape(CornerSize(22.dp), smoothing) }
 }
 
+internal const val HONOR_GLASS_TITLE = "荣耀流光通透（原生玻璃）"
+internal const val HONOR_GLASS_SUMMARY = "仅荣耀 MagicOS 11 可用，加载失败自动回落原材质。"
+
+@Composable
+internal fun ManagerHonorGlassSwitchRow(
+    settings: ManagerSettings,
+    actions: UiActions,
+    materialStyle: Boolean = false,
+) {
+    if (materialStyle) {
+        MaterialSwitchRow(
+            title = HONOR_GLASS_TITLE,
+            summary = HONOR_GLASS_SUMMARY,
+            checked = settings.honorGlassEnabled,
+            onChecked = actions.setHonorGlassEnabled,
+        )
+    } else {
+        ManagerStyleSwitchPreference(
+            title = HONOR_GLASS_TITLE,
+            summary = HONOR_GLASS_SUMMARY,
+            checked = settings.honorGlassEnabled,
+            onCheckedChange = actions.setHonorGlassEnabled,
+        )
+    }
+}
+
 @Composable
 internal fun ManagerMaterialSettingsRow(
     settings: ManagerSettings, ink: Color, selectMaterial: (Int) -> Unit,

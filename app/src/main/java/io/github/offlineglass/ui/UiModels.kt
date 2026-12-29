@@ -102,6 +102,7 @@ data class UiActions(
     val setDynamicColor: (Boolean) -> Unit,
     val selectGlassmio: () -> Unit,
     val setLiquidGlassEnabled: (Boolean) -> Unit,
+    val setHonorGlassEnabled: (Boolean) -> Unit,
     val setFrostedGlassEnabled: (Boolean) -> Unit,
 
     val setSolidBarEnabled: (Boolean) -> Unit,

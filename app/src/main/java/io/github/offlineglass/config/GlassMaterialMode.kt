@@ -28,6 +28,7 @@ internal enum class GlassMaterialMode {
             return adapted.copy(
                 solidBarEnabled = solid,
                 liquidGlassEnabled = liquid,
+                honorGlassEnabled = raw.honorGlassEnabled && !usesIndependentSettings(packageName) && !solid,
                 glassmioEnabled = raw.glassmioEnabled && liquid && !usesIndependentSettings(packageName),
                 outlineEnabled = adapted.outlineEnabled ||
                     (raw.glassmioEnabled && liquid && !usesIndependentSettings(packageName)),
@@ -56,6 +57,7 @@ internal fun GlassConfig.materialDefaultsFor(packageName: String): GlassConfig {
     val independent = GlassConfig()
     return copy(
         liquidGlassEnabled = independent.liquidGlassEnabled,
+        honorGlassEnabled = false,
         solidBarEnabled = independent.solidBarEnabled,
         blurRadius = independent.blurRadius,
         systemUiExtraBlurRadius = independent.systemUiExtraBlurRadius,

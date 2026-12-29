@@ -501,6 +501,8 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
     // Canonical smoothed-corner geometry shared by View/Canvas and Compose.
     implementation("androidx.graphics:graphics-shapes:1.1.0")
+    // Required by vendored Honor transparency DEX (SpringAnimation / SpringForce).
+    implementation("androidx.dynamicanimation:dynamicanimation:1.0.0")
 
     // Navigation 3 owns the secondary-page back stack and predictive-back transition.
     implementation("androidx.navigation3:navigation3-runtime:1.1.4")
