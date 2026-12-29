@@ -172,7 +172,6 @@ internal fun ManagerAboutPage(
                                     val blurPx = 14.dp.toPx()
                                     renderEffect = NativeBackdropBlur.effect(blurPx).asComposeRenderEffect()
                                     downscaleFactor = 1
-                                    padding = NativeBackdropBlur.padding(blurPx, padding)
                                     managerLens(14.dp.toPx(), 20.dp.toPx(), depthEffect = true)
                                 },
                                 onDrawSurface = {

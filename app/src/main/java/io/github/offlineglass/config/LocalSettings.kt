@@ -690,9 +690,7 @@ object LocalSettings {
     private fun defaultsFor(packageName: String, global: GlassConfig): GlassConfig {
         val spec = AppCatalog.forPackage(packageName)
         val canonicalPackage = spec?.packageName ?: packageName
-        val material = global.materialDefaultsFor(canonicalPackage).let {
-            else it
-        }
+        val material = global.materialDefaultsFor(canonicalPackage)
         if (spec == null) return material
         return material.copy(
             iconOnly = spec.defaultIconOnly || global.iconOnly,
