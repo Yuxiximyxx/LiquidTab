@@ -271,6 +271,24 @@ object LocalSettings {
     fun setHonorGlassEnabled(context: Context, value: Boolean) =
         edit(context) { putBoolean(ConfigContract.KEY_HONOR_GLASS_ENABLED, value) }
 
+    /**
+     * 一键写入荣耀官方标准到全局配置并广播至全部适配应用。
+     * 不清空任何单应用覆盖（appcfg_<pkg>_override），单应用已有微调保持不变且仍可继续微调。
+     */
+    fun applyHonorStandard(context: Context) {
+        val p = prefs(context)
+        val currentGlobal = readConfig(p, GLOBAL, GlassConfig())
+        val updated = HonorStandardPreset.applyTo(currentGlobal).normalized()
+        edit(context) {
+            putBoolean(ConfigContract.KEY_HONOR_GLASS_ENABLED, HonorStandardPreset.HONOR_GLASS_ENABLED)
+            putBoolean(ConfigContract.KEY_LIQUID_GLASS_ENABLED, HonorStandardPreset.LIQUID_GLASS_ENABLED)
+            putBoolean(ConfigContract.KEY_GLASSMIO, HonorStandardPreset.GLASSMIO_ENABLED)
+            putBoolean(ConfigContract.KEY_SOLID_BAR_ENABLED, HonorStandardPreset.SOLID_BAR_ENABLED)
+            putBoolean(ConfigContract.KEY_OUTLINE_ENABLED, HonorStandardPreset.OUTLINE_ENABLED)
+            writeConfig(GLOBAL, updated)
+        }
+    }
+
     fun setFrostedGlassEnabled(context: Context, value: Boolean) {
         val p = prefs(context)
         edit(context) {

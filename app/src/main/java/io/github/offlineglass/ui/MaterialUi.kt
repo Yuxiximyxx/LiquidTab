@@ -1189,6 +1189,7 @@ private fun MaterialSettings(
                 Column {
                     ManagerMaterialSettingsRow(settings, MaterialTheme.colorScheme.onSurface, actions::selectManagerMaterial)
                     ManagerHonorGlassSwitchRow(settings, actions, materialStyle = true)
+                    ManagerHonorStandardRow(settings, actions, materialStyle = true)
                     MaterialSwitchRow(
                         title = "顶部渐变模糊",
                         summary = "在已适配的页面，用渐变模糊替代顶部半透明渐变。",

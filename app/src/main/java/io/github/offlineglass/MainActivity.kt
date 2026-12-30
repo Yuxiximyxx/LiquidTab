@@ -83,6 +83,7 @@ class MainActivity : ComponentActivity() {
         selectGlassmio = { LocalSettings.setLiquidGlassEnabled(this, true, glassmio = true); refresh() },
         setLiquidGlassEnabled = { LocalSettings.setLiquidGlassEnabled(this, it); refresh() },
         setHonorGlassEnabled = { LocalSettings.setHonorGlassEnabled(this, it); refresh() },
+        applyHonorStandard = { LocalSettings.applyHonorStandard(this); refresh() },
         setFrostedGlassEnabled = { LocalSettings.setFrostedGlassEnabled(this, it); refresh() },
 
         setSolidBarEnabled = { LocalSettings.setSolidBarEnabled(this, it); refresh() },

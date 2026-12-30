@@ -75,6 +75,10 @@ internal fun managerMaterialShape(): BottomBarSquircleShape {
 
 internal const val HONOR_GLASS_TITLE = "荣耀流光通透（原生玻璃）"
 internal const val HONOR_GLASS_SUMMARY = "仅荣耀 MagicOS 11 可用，加载失败自动回落原材质。"
+internal const val HONOR_STANDARD_TITLE = "荣耀官方标准"
+internal const val HONOR_STANDARD_SUMMARY =
+    "一键应用 MagicOS 11 悬浮底栏标准（流光通透液态 · 条高60dp/全胶囊圆角/单栏76dp/左右与距底100%/图标100%/字号10sp/底色透75% · SDK默认与实测）；保留单应用微调。"
+internal const val HONOR_STANDARD_APPLIED_TOAST = "已应用荣耀官方标准参数（单应用微调已保留）"
 
 @Composable
 internal fun ManagerHonorGlassSwitchRow(
@@ -95,6 +99,63 @@ internal fun ManagerHonorGlassSwitchRow(
             summary = HONOR_GLASS_SUMMARY,
             checked = settings.honorGlassEnabled,
             onCheckedChange = actions.setHonorGlassEnabled,
+        )
+    }
+}
+
+@Composable
+internal fun ManagerHonorStandardRow(
+    settings: ManagerSettings,
+    actions: UiActions,
+    materialStyle: Boolean = false,
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val matched = io.github.offlineglass.config.HonorStandardPreset.matches(settings)
+    val onApply: () -> Unit = {
+        actions.applyHonorStandard()
+        android.widget.Toast.makeText(
+            context,
+            managerText(HONOR_STANDARD_APPLIED_TOAST),
+            android.widget.Toast.LENGTH_SHORT,
+        ).show()
+    }
+    if (materialStyle) {
+        val ink = androidx.compose.material3.MaterialTheme.colorScheme.onSurface
+        val primary = androidx.compose.material3.MaterialTheme.colorScheme.primary
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp)
+                .clickable(onClick = onApply)
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                ManagerMaterialText(HONOR_STANDARD_TITLE, color = ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                ManagerMaterialText(HONOR_STANDARD_SUMMARY, color = ink.copy(alpha = 0.62f), fontSize = 13.sp)
+            }
+            ManagerMaterialText(
+                if (matched) "已应用" else "一键适配",
+                color = primary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
+    } else {
+        val primary = LocalManagerControlPrimary.current ?: MiuixTheme.colorScheme.primary
+        ManagerArrowPreference(
+            title = HONOR_STANDARD_TITLE,
+            summary = HONOR_STANDARD_SUMMARY,
+            endActions = {
+                ManagerMaterialText(
+                    if (matched) "已应用" else "一键适配",
+                    color = primary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            },
+            onClick = onApply,
         )
     }
 }
