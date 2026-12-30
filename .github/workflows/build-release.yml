@@ -79,9 +79,9 @@ jobs:
           "$SDK/zipalign" -p -f 4 "$SRC" dist/aligned.apk
           "$SDK/apksigner" sign --ks "$RUNNER_TEMP/liquidtab-release.keystore" \
             --ks-pass env:STORE_PASSWORD --ks-key-alias "$KEY_ALIAS" --key-pass env:KEY_PASSWORD \
-            --out dist/LiquidTab-3.1.0-release.apk dist/aligned.apk
+            --out dist/LiquidTab-3.1.1-release.apk dist/aligned.apk
           rm dist/aligned.apk
-          "$SDK/apksigner" verify --print-certs dist/LiquidTab-3.1.0-release.apk
+          "$SDK/apksigner" verify --print-certs dist/LiquidTab-3.1.1-release.apk
           ls -lh dist
 
       - name: Upload artifact
@@ -94,22 +94,22 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v3.1.0
-          name: v3.1.0
+          tag_name: v3.1.1
+          name: v3.1.1
           body: |
-            ## LiquidTab v3.1.0（正式版）
+            ## LiquidTab v3.1.1
 
-            versionName 3.1.0 / versionCode 31100。
-            - 底栏与全部悬浮件接入荣耀流光通透原生玻璃
-              （honor-glass-sdk），默认开启，设置「材质」可关；
-              仅荣耀 MagicOS 11 生效，失败自动回落原材质。
-            - 掌盟底栏后背景透明、发布钮同玻璃材质，
-              主条与发布钮保持断开；小黑盒逻辑未动。
-            - 新增 QQ（com.tencent.mobileqq）底栏适配
-              （定位移植自 AieXile/WeChat_LiquidGlass，MIT）：
-              请在 LSPosed 勾选 QQ 作用域并强停 QQ 后生效。
-            - 删除 HyperOS 专属功能（通控中心/负一屏/小米桌面
-              及小米应用适配），对应作用域已移除。
-            - 模块界面按软件标准布局规范整改，底栏形态不变。
+            versionName 3.1.1 / versionCode 31101。
+            - 掌盟与小黑盒底栏适配无字模式：开启后只显示图标，
+              图标垂直居中，关闭恢复原样。
+            - 新增「荣耀官方标准」一键适配（材质页）：按 MagicOS 11
+              官方悬浮底栏标准写入材质与几何参数（流光通透液态、
+              条高 60dp、全胶囊圆角、单栏 76dp、图标 100%、
+              标签 10sp、底色透 75%，SDK 默认与实测），
+              应用到全部适配应用，单应用微调保留。
+            - 全适配应用荣耀材质接入审计：38 个活跃应用主底栏
+              均已走荣耀流光通透路径（失败自动回落）；
+              掌盟/小黑盒/QQ 等 10 个应用不在默认作用域，
+              需在 LSPosed 手动勾选。清单见 HONOR_GLASS_AUDIT.md。
             证书与 fork 历史版本相同，可覆盖 fork 旧版。
           files: dist/*.apk
