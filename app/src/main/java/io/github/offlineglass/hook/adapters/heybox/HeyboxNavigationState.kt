@@ -33,7 +33,7 @@ import kotlin.math.min
 internal class HeyboxNavigationState(private val host: GlassHostLayout) : AppNavigationState {
 
     override fun captureNavigation(source: ViewGroup, target: Bitmap): Boolean =
-        HeyboxArtworkCapture.capture(source, target)
+        HeyboxArtworkCapture.capture(source, target, host.config.iconOnly || host.config.bottomBarIconOnly)
 
     override fun draw(canvas: Canvas, frame: AdapterNavigationFrame) {
         host.drawOriginalNavigationForAdapter(canvas, frame.extraScale)
@@ -142,7 +142,7 @@ internal object HeyboxArtworkCapture {
     private const val SLOT_COUNT = 5
     private const val CENTER_INDEX = 2
 
-    fun capture(source: ViewGroup, target: Bitmap): Boolean {
+    fun capture(source: ViewGroup, target: Bitmap, iconOnly: Boolean = false): Boolean {
         if (HeyboxViews.entryName(source) != HeyboxViews.BAR_ID) return false
         if (source.childCount != SLOT_COUNT) return false
         val children = (0 until source.childCount).map(source::getChildAt)
@@ -154,7 +154,7 @@ internal object HeyboxArtworkCapture {
         children.forEachIndexed { index, child ->
             val centerX = (index + 0.5f) * slotWidth
             val ok = if (child is RadioButton) {
-                drawRadioTab(canvas, child, centerX, slotWidth, target.height, density)
+                drawRadioTab(canvas, child, centerX, slotWidth, target.height, density, iconOnly)
             } else {
                 // 中间槽 (vg_mid_tab 已被移入顶替占位): 图标叶子优先,
                 // 其次本体; 两者都无则视为捕获失败回退通用路径。
@@ -179,7 +179,7 @@ internal object HeyboxArtworkCapture {
 
     private fun drawRadioTab(
         canvas: Canvas, button: RadioButton, centerX: Float, slotWidth: Float,
-        targetHeight: Int, density: Float,
+        targetHeight: Int, density: Float, iconOnly: Boolean,
     ): Boolean {
         val drawable: Drawable = button.compoundDrawables.getOrNull(1)
             ?: button.compoundDrawablesRelative.getOrNull(1)
@@ -189,13 +189,13 @@ internal object HeyboxArtworkCapture {
         val iconHeight = (drawable.intrinsicHeight.takeIf { it > 0 }
             ?: drawable.bounds.height()).toFloat()
         if (iconWidth <= 0f || iconHeight <= 0f) return false
-        val paint = TextPaint(button.paint).apply {
+        val paint = if (iconOnly) null else TextPaint(button.paint).apply {
             color = button.currentTextColor
             textAlign = Paint.Align.CENTER
         }
-        val metrics = paint.fontMetrics
-        val labelHeight = metrics.descent - metrics.ascent
-        val gap = 2f * density
+        val metrics = paint?.fontMetrics
+        val labelHeight = if (metrics != null) metrics.descent - metrics.ascent else 0f
+        val gap = if (labelHeight > 0f) 2f * density else 0f
         val total = iconHeight + gap + labelHeight
         var top = (targetHeight - total) / 2f
         val savedBounds = android.graphics.Rect(drawable.bounds)
@@ -212,9 +212,11 @@ internal object HeyboxArtworkCapture {
         drawable.bounds = savedBounds
         drawable.state = savedState
         top += iconHeight + gap
-        val text = button.text?.toString().orEmpty()
-        if (text.isNotEmpty()) {
-            canvas.drawText(text, centerX, top - metrics.ascent, paint)
+        if (paint != null && metrics != null) {
+            val text = button.text?.toString().orEmpty()
+            if (text.isNotEmpty()) {
+                canvas.drawText(text, centerX, top - metrics.ascent, paint)
+            }
         }
         return true
     }

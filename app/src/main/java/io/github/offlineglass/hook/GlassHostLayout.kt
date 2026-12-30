@@ -7628,7 +7628,7 @@ internal fun syncOpticalVisibilityCompanions() {
         pendingBackdropStableFrames = 0
 
         if (old.managerLanguage != config.managerLanguage || old.managerEnglishNavigationLabels != config.managerEnglishNavigationLabels ||
-            old.bottomBarIconOnly != config.bottomBarIconOnly) {
+            old.iconOnly != config.iconOnly || old.bottomBarIconOnly != config.bottomBarIconOnly) {
             // Some adapters redraw labels directly; native-view adapters cache
             // a bitmap snapshot. Force the latter to recapture on language flip.
             navigationSnapshotSignature = Long.MIN_VALUE
