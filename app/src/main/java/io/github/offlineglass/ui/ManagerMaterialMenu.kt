@@ -111,11 +111,12 @@ internal fun ManagerHonorStandardRow(
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val matched = io.github.offlineglass.config.HonorStandardPreset.matches(settings)
+    val appliedToast = managerText(HONOR_STANDARD_APPLIED_TOAST)
     val onApply: () -> Unit = {
         actions.applyHonorStandard()
         android.widget.Toast.makeText(
             context,
-            managerText(HONOR_STANDARD_APPLIED_TOAST),
+            appliedToast,
             android.widget.Toast.LENGTH_SHORT,
         ).show()
     }
