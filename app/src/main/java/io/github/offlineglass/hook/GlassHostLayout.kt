@@ -15119,12 +15119,16 @@ internal fun isDarkGlass(): Boolean {
         }
         val mainHeight = (layout.mainHeight ?: h).coerceAtLeast(1f)
         val mainBottom = layout.mainBottomY(h)
-        honorMainRectScratch.set(
-            layout.mainLeft,
-            mainBottom - mainHeight,
-            layout.mainRight.coerceAtLeast(layout.mainLeft + 1f),
-            mainBottom,
-        )
+        if (layout.mainWidth <= 0f) {
+            honorMainRectScratch.setEmpty()
+        } else {
+            honorMainRectScratch.set(
+                layout.mainLeft,
+                mainBottom - mainHeight,
+                layout.mainRight.coerceAtLeast(layout.mainLeft + 1f),
+                mainBottom,
+            )
+        }
         val mainHalfExtent = min(honorMainRectScratch.width(), honorMainRectScratch.height()) * 0.5f
         val mainRadius = if (compoundCircleProgress >= 1f) {
             mainHalfExtent
