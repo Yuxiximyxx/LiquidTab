@@ -40,8 +40,8 @@ android {
         applicationId = "io.github.offlineglass"
         minSdk = 35
         targetSdk = 37
-        versionCode = 31100
-        versionName = "3.1.0"
+        versionCode = 31101
+        versionName = "3.1.1"
         buildConfigField("Boolean", "BETA_BUILD", "false")
         buildConfigField("boolean", "INCLUDE_SYSTEM_UI", "false")
         buildConfigField("boolean", "DEBUG_FUSION_TWO_ROWS", "false")
