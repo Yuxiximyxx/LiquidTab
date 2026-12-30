@@ -260,7 +260,8 @@ internal class QtlNavigationState(private val host: GlassHostLayout) : AppNaviga
     }
 
     override fun captureNavigation(source: ViewGroup, target: Bitmap): Boolean {
-        val leaf = QtlArtworkCapture.capture(source, target)
+        val iconOnly = host.config.iconOnly || host.config.bottomBarIconOnly
+        val leaf = QtlArtworkCapture.capture(source, target, iconOnly)
         lastCaptureWasLeaf = leaf
         return leaf
     }
@@ -953,7 +954,7 @@ internal object QtlArtworkCapture {
         XposedBridge.log("[OfflineGlass][QTL] capture census: $message")
     }
 
-    fun capture(source: ViewGroup, target: Bitmap): Boolean {
+    fun capture(source: ViewGroup, target: Bitmap, iconOnly: Boolean = false): Boolean {
         val tabs = censusTabs(source) ?: run {
             logCensusThrottled("census failed")
             return false
@@ -987,7 +988,7 @@ internal object QtlArtworkCapture {
         val density = source.resources.displayMetrics.density
         arts.forEachIndexed { ordinal, art ->
             val slot = if (ordinal < CENTER_INDEX) ordinal else ordinal + 1
-            drawTab(canvas, art, (slot + 0.5f) * slotWidth, slotWidth, target.height, density)
+            drawTab(canvas, art, (slot + 0.5f) * slotWidth, slotWidth, target.height, density, iconOnly)
         }
         QtlViews.drawLeafCentered(
             canvas, button, (CENTER_INDEX + 0.5f) * slotWidth, target.height / 2f,
@@ -1048,7 +1049,7 @@ internal object QtlArtworkCapture {
 
     private fun drawTab(
         canvas: Canvas, art: TabArt, centerX: Float, slotWidth: Float,
-        targetHeight: Int, density: Float,
+        targetHeight: Int, density: Float, iconOnly: Boolean,
     ) {
         // 图标尺寸先钳制 (2.1.9): 真图标约 24dp; 若叶子异常
         // 巨大 (背景型视图漏网), 按原始尺寸布局会把文字顶出
@@ -1072,7 +1073,9 @@ internal object QtlArtworkCapture {
             iconWidth *= scale
             iconHeight *= scale
         }
-        val label = art.label
+        val hasIcon = iconWidth > 0f && iconHeight > 0f
+        val showLabel = !iconOnly || !hasIcon
+        val label = art.label.takeIf { showLabel }
         val paint = label?.let {
             TextPaint(it.paint).apply {
                 color = it.currentTextColor

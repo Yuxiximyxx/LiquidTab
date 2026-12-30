@@ -46,6 +46,7 @@ data class UiActions(
     val selectGlassmio: () -> Unit,
     val setLiquidGlassEnabled: (Boolean) -> Unit,
     val setHonorGlassEnabled: (Boolean) -> Unit,
+    val applyHonorStandard: () -> Unit,
     val setFrostedGlassEnabled: (Boolean) -> Unit,
     val setSolidBarEnabled: (Boolean) -> Unit,
     val setOutlineEnabled: (Boolean) -> Unit,
